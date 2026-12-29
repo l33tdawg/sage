@@ -663,9 +663,54 @@
   background: #132c42;
   border-color: #476078;
 }
+.mx-time-disclosure {
+  border-top: 1px solid var(--line);
+}
+.mx-time-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 14px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.mx-time-summary::-webkit-details-marker {
+  display: none;
+}
+.mx-time-summary::before {
+  content: "▸";
+  font-size: 10px;
+  opacity: 0.75;
+  margin-right: 4px;
+  transition: transform 0.15s ease;
+}
+.mx-time-disclosure[open] > .mx-time-summary::before {
+  transform: rotate(90deg);
+}
+.mx-time-summary:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.mx-time-summary > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.mx-time-summary b {
+  color: var(--text);
+  font-weight: 500;
+}
 .mx-time {
-  padding: 14px 18px;
+  padding: 0;
   container-type: inline-size;
+}
+.mx-time-body {
+  padding: 10px 16px 14px;
 }
 .mx-time .mx-time-controls {
   gap: 6px;
@@ -2895,13 +2940,16 @@
     flex: 0 0 auto;
   }
   .mx-layout .mx-views .mx-map {
-    height: clamp(180px, 25dvh, 245px);
+    height: clamp(230px, 33dvh, 330px);
   }
   .mx-layout .mx-views.mx-views-expanded .mx-map {
-    height: clamp(320px, 50dvh, 520px);
+    height: clamp(380px, 56dvh, 560px);
   }
   .mx-time {
-    padding: 8px 12px;
+    padding: 0;
+  }
+  .mx-time-body {
+    padding: 8px 12px 12px;
     gap: 6px;
   }
   .mx-list {

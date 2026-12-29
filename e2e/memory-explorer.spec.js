@@ -6,6 +6,13 @@ import { fixture, graph, denseScene } from "../web/testdata/explorer-scene.mjs";
 const AXE_PATH =
   process.env.SAGE_AXE_PATH || path.resolve("node_modules/axe-core/axe.min.js");
 
+async function openTimeline(root) {
+  const details = root.locator(".mx-time-disclosure");
+  if ((await details.count()) > 0 && (await details.getAttribute("open")) === null) {
+    await details.locator(".mx-time-summary").click();
+  }
+}
+
 async function open(page, snapshot = graph, { missingSurface = false } = {}) {
   page.setDefaultTimeout(8000);
   let denied = false;
@@ -55,6 +62,7 @@ test("only visible recorded links survive search, playback and refresh", async (
   await expect(details.locator("blockquote")).toHaveText(
     "Decision <em>approved</em>",
   );
+  await openTimeline(page);
   await page.getByRole("slider").fill("0");
   await expect(details.locator("blockquote")).toHaveText("First observation");
   await expect(details.locator(".mx-item")).toHaveCount(0);
@@ -285,6 +293,7 @@ test("task authorship, pickup and last assignment remain distinct; revoked board
   await expect(dialog).not.toContainText("Iris");
   await expect(dialog).not.toContainText("Rivet");
   await page.keyboard.press("Escape");
+  await openTimeline(page);
   await page.getByRole("slider").fill("0");
   await expect(page.getByText("Search messages")).toBeDisabled();
   await expect(page.getByText("Find message references")).toHaveCount(0);
@@ -1105,6 +1114,7 @@ test("tour respects a filtered historical selection", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.locator(".mx-tour")).toHaveCount(0);
   await search.fill("Atlas");
+  await openTimeline(page);
   await page.getByRole("slider").fill("0");
   await page.getByRole("button", { name: "Quick tour" }).click();
   await expect(dialog).toContainText("Choose a memory");
@@ -1141,6 +1151,7 @@ test("filing steps keep ties together and playback pauses for manual navigation 
   sample.nodes[2].created_at = sample.nodes[1].created_at;
   await open(page, sample);
   await page.clock.install();
+  await openTimeline(page);
   const time = page.locator(".mx-time");
   const earlier = time.getByLabel("Previous filing time");
   const later = time.getByLabel("Next filing time");
@@ -1187,6 +1198,7 @@ test("filing steps keep ties together and playback pauses for manual navigation 
 test("tour holds playback steady and resumes on Escape", async ({ page }) => {
   await open(page);
   await page.clock.install();
+  await openTimeline(page);
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await page.getByText("Quick tour").click();
   await expect(page.getByRole("dialog")).toBeVisible();
@@ -1789,6 +1801,7 @@ test("keyboard follows directed paths and rewinding hides future evidence", asyn
     "↓ Supported by",
   ]);
   await expect(path).not.toContainText("Unrelated");
+  await openTimeline(page);
   await page.getByRole("slider").fill("0");
   await expect(path).toHaveCount(0);
   await expect(page.locator("aside")).toContainText("full path isn’t visible");
@@ -1946,6 +1959,7 @@ test("contributor navigation keeps identities distinct, retains bridges and rest
   for (const n of snapshot.nodes) n.agent_label = "Reviewer";
   snapshot.edges.push({ source: "1", target: "2", type: "refines" });
   await open(page, snapshot);
+  await openTimeline(page);
   const slider = page.getByRole("slider");
   await slider.fill("2");
   await page.getByText("Follow thread").click();
@@ -1997,6 +2011,7 @@ test("2D view traverses visible links by keyboard and preserves the rotated 3D c
   await expect.poll(async () => (await pixels()) === rotated).toBe(true);
   await page.getByText("2D links", { exact: true }).click();
   await page.getByText("Follow thread").click();
+  await openTimeline(page);
   await page.getByRole("slider").fill("0");
   await expect(page.locator(".mx-diagram")).toContainText("No recorded links");
   await expect(page.locator(".mx-diagram")).not.toContainText(
@@ -2082,6 +2097,7 @@ test("hour counts follow UTC boundaries, keyboard multi-select, playback and thr
   ];
   sample.nodes.forEach((n, i) => (n.created_at = times[i]));
   await open(page, sample);
+  await openTimeline(page);
   await page.locator(".mx-hours summary").click();
   const bins = page.locator(".mx-bins button");
   const list = page.locator(".mx-list button");
@@ -2122,6 +2138,7 @@ test("hour filters count tied times, exclude undated records and reset on search
   sample.nodes[0].created_at = sample.nodes[3].created_at;
   sample.nodes[2].created_at = null;
   await open(page, sample);
+  await openTimeline(page);
   await page.locator(".mx-hours summary").click();
   await expect(page.locator(".mx-hours")).toContainText("1 undated");
   await page.getByRole("button", { name: /00:00 UTC · 2 memories/ }).click();
@@ -2371,6 +2388,7 @@ test("live task ownership verifies an off-map card and withdraws changed or deni
       { from_agent: "Elsewhere", to_agent: "Mira", pipe_id: "pipe-two", payload: taskId + "-extra", status: "pending" },
     ], has_more: false },
   }));
+  await openTimeline(page);
   await page.getByRole("slider").fill("0");
   await page.evaluate(id => {
     window.feed.onopen();
@@ -2720,6 +2738,7 @@ test("live graph coalesces events, respects rewound threads and catches up after
   );
   await page.getByText("2D links", { exact: true }).click();
   await page.getByText("Follow thread").click();
+  await openTimeline(page);
   await page.getByRole("slider").fill("0");
   await send("remember", "task", "consensus", "import");
   await expect(page.locator(".mx-hub")).toContainText("Revised observation");
@@ -2821,6 +2840,7 @@ test("arrival cues exclude cached gaps, partial reads and time travel", async ({
   await refresh({ ...subset, projection: { partial: true } });
   await refresh(graph);
   await expect(cue).toHaveCount(0);
+  await openTimeline(page);
   await page.getByLabel("Creation time").fill("0");
   await refresh({
     ...graph,
@@ -2922,6 +2942,7 @@ test("a live projection cannot silently widen an empty hour or a missing thread"
 }) => {
   const next = structuredClone(graph);
   const send = await liveShell(page, (r) => r.fulfill({ json: next }));
+  await openTimeline(page);
   await page.locator(".mx-hours summary").click();
   await page.locator(".mx-bins button:enabled").click();
   next.nodes.pop();
@@ -6728,6 +6749,7 @@ test("narrow inspector returns to the exact memory deep in a long rewound list",
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, denseScene(250));
+  await openTimeline(page);
   const timeline = page.getByRole("slider", { name: "Creation time" });
   await timeline.fill("199");
   const rows = page.locator(".mx-list button");
@@ -6772,6 +6794,7 @@ test("narrow inspector keyboard round trip preserves the selected time and hides
   const details = explorer.getByRole("complementary", {
     name: "Memory details",
   });
+  await openTimeline(explorer);
   const timeline = explorer.getByRole("slider", { name: "Creation time" });
   const map = explorer.getByRole("region", { name: "Memory map and timeline" });
   await timeline.fill("1");
@@ -6988,6 +7011,7 @@ test("node health keeps the map date, distinguishes idle from pending and handle
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const { trigger, panel, data, refresh } = await healthPanel(page);
+  await openTimeline(page);
   const timeline = page.getByRole("slider", { name: "Creation time" });
   await timeline.fill("1");
   const menu = page.getByRole("button", { name: "Menu", exact: true });
@@ -9339,6 +9363,7 @@ test("explorer setup stops playback and keeps current activity out of historical
 }) => {
   await liveShell(page, (r) => r.fulfill({ json: graph }));
   await page.clock.install();
+  await openTimeline(page);
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await page
     .getByRole("button", { name: "Connect agent", exact: true })
@@ -10676,6 +10701,7 @@ if (process.env.SAGE_ATLAS_PROFILE)
           await page.getByRole("button", { name: "Zoom in" }).click();
           await page.waitForTimeout(900);
         });
+        await openTimeline(page);
         const slider = page.getByRole("slider", { name: "Creation time" });
         await slider.evaluate((s) => {
           s.value = String(Number(s.max) - 3);
@@ -10875,6 +10901,7 @@ for (const live of [false, true]) {
       );
       if (!live) {
         await page.getByRole("searchbox").fill("Atlas");
+        await openTimeline(page);
         await page.getByRole("slider").fill("0");
       }
       const requests = [];
@@ -11269,6 +11296,7 @@ test("map counts separate loaded records, visible evidence and node inventory", 
   await expect(summary).toContainText("1 backed by 4+ agents");
   await expect(summary).not.toContainText("At least");
   await page.getByText("3D brain", { exact: true }).click();
+  await openTimeline(page);
   await page.getByLabel("Creation time").fill("0");
   await expect(summary).toContainText("1 memory");
   await expect(summary).toContainText("0 links");
@@ -11314,6 +11342,7 @@ test("domain browser loads beyond the overview, preserves cutoff and restores fr
   await open(page, byDomain);
   const search = page.getByRole("searchbox");
   await search.fill("Atlas");
+  await openTimeline(page);
   await page.getByRole("slider").fill("0");
   const requests = [];
   await page.route("**/memory/graph?**", (r) => {
@@ -11919,6 +11948,7 @@ test("domain colors follow access, time and drill-down without keeping withdrawn
     .locator("i")
     .evaluate((i) => i.style.backgroundColor);
   await toggle.click();
+  await openTimeline(page);
   await page.getByLabel("Creation time", { exact: true }).fill("0");
   await expect(key.locator("li")).toHaveCount(1);
   await expect(research.locator("i")).toHaveCSS("background-color", color);
@@ -12025,6 +12055,7 @@ test("record signals distinguish reported scores, backing and current status dur
   const summary = page.locator(".mx-signals summary");
   await summary.press("Enter");
   await expect(page.locator(".mx-signals p").first()).toBeVisible();
+  await openTimeline(page);
   await page.getByRole("slider").fill("0");
   await expect(info).toContainText("82.75%");
   await expect(info).toContainText("17 corroborating agents");
@@ -12187,6 +12218,7 @@ test("challenged library opens read-only evidence from the latest inspector and 
   );
   await page.setViewportSize({ width: 390, height: 810 });
   const button = (name) => page.getByRole("button", { name, exact: true });
+  await openTimeline(page);
   await page.getByRole("slider").fill("0");
   await page.locator(".mx-signals summary").press("Enter");
   await expect(button("Find challenged memories")).toHaveCount(0);
@@ -12455,6 +12487,7 @@ test("library on a narrow screen exposes scope, clears filters independently and
   const button = (name) => page.getByRole("button", { name, exact: true });
   await page.getByLabel("Domain", { exact: true }).selectOption("Design");
   await button("Follow thread").click();
+  await openTimeline(page);
   await page.getByRole("slider").fill("0");
   await expect(page.locator("aside blockquote")).toHaveText(
     "First observation",
@@ -12555,6 +12588,7 @@ test("recall defaults preview score boundaries and preserve the draft across nod
     saved = { top_k: body.top_k, min_confidence: body.min_confidence };
     return r.fulfill({ json: { ...saved, ok: true } });
   });
+  await openTimeline(page);
   const time = page.getByRole("slider", { name: "Creation time" });
   await time.fill("1");
   await trigger.click();

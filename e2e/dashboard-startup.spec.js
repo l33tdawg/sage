@@ -172,6 +172,7 @@ test("leaving Connectome cancels its retry and clears the old memory filter", as
   await expect.poll(() => reads.length).toBe(2);
   expect(new URL(reads[1].request().url()).searchParams.has("domain")).toBe(false);
   await expect(page.locator(".mrib .boot")).toContainText("LOADING MEMORY GRAPH");
+  await inventory.getByRole("button", { name: "Show domain sources" }).click();
   await expect(filter).toHaveAttribute("aria-pressed", "false");
   await expect(inventory.getByText("Show whole brain")).toHaveCount(0);
   await page.clock.fastForward(2500);
@@ -199,6 +200,7 @@ for (const pending of [true, false]) {
     await release();
     await expect(page.locator(".mrib-graph canvas")).toBeVisible();
     const flag = page.locator(".mrib .flag");
+    await inventory.getByRole("button", { name: "Show domain sources" }).click();
     await inventory.getByRole("button", { name: /alpha/ }).press("Enter");
     const first = await alpha.promise;
     if (!pending) {
@@ -821,6 +823,7 @@ test("closing the AI tool chooser preserves setup, then unlocks Home and Explore
   await expect(main).toHaveJSProperty("inert", false);
   expect(await sidebarAcceptsFocus(page)).toBe(true);
   expect(await page.evaluate(() => document.body.style.overflow)).toBe("");
+  await button("Memory explorer").click();
   await expect(page.locator(".mx-list button")).toHaveCount(graph.nodes.length);
 });
 
@@ -2511,7 +2514,11 @@ test("Home brain controls follow document order in both directions", async ({ pa
 test("Home drops the old domain and pending graph when access changes", async ({ page }) => {
   await page.addInitScript(() => {
     window.EventSource = class extends EventTarget {
-      constructor() { super(); window.stream = this; }
+      constructor() {
+        super();
+        window.stream = this;
+        setTimeout(() => this.onopen?.(), 0);
+      }
       close() {}
     };
   });
@@ -2532,6 +2539,7 @@ test("Home drops the old domain and pending graph when access changes", async ({
   await page.goto("http://startup.test/ui/#/brain");
   const first = await initialGraph.promise;
   const inventory = page.locator(".brain-domain-inventory");
+  await inventory.getByRole("button", { name: "Show domain sources" }).click();
   await inventory.getByRole("button", { name: /old\.team/ }).click();
   await expect(inventory.getByRole("button", { name: "Show whole brain" })).toBeVisible();
   const filtered = await filteredGraph.promise;
@@ -2553,6 +2561,55 @@ test("Home drops the old domain and pending graph when access changes", async ({
   expect(filters.every(filter => filter === null)).toBe(true);
   await expect(page.locator(".mri-wrap")).not.toContainText(/old\.team|injected\.team/);
   await expect(page.locator(".brain-empty-overlay")).toContainText("Memory view temporarily unavailable");
+});
+
+test("3D Brain starts unobstructed with live SSE pulse, mode switcher, and ⌘K Spotlight", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventTarget {
+      constructor() {
+        super();
+        window.stream = this;
+        setTimeout(() => this.onopen?.(), 0);
+      }
+      close() {}
+    };
+  });
+  await open(page, "#/brain", r => r.fulfill({ json: { done: true } }));
+  await page.route("**/dashboard/stats", route => route.fulfill({
+    json: { total_memories: 42, by_domain: { "alpha.team": 20, "beta.team": 22 } },
+  }));
+  await page.route("**/dashboard/memory/graph?**", route => route.fulfill({ json: graph }));
+  await page.route("**/dashboard/memory/list?**", route => route.fulfill({
+    json: { memories: [{ memory_id: "m1", domain: "alpha.team", memory_type: "fact", content: "Spotlight verified memory" }] },
+  }));
+  await page.route("**/dashboard/agents", route => route.fulfill({
+    json: { agents: [{ id: "ag1", name: "codex/sage", display_name: "Rivet", role: "member" }] },
+  }));
+  await page.route("**/dashboard/network/synapses**", route => route.fulfill({
+    json: { neurons: [], synapses: [] },
+  }));
+  await page.reload();
+  const inventory = page.locator(".brain-domain-inventory");
+  await expect(inventory).toHaveClass(/collapsed/);
+  await expect(page.locator(".mrib .mode-switcher")).toBeVisible();
+  await expect(page.locator(".mrib .live-feed")).toContainText("Live · Brain synced");
+  await page.evaluate(() => window.stream.dispatchEvent(
+    new MessageEvent("remember", { data: JSON.stringify({ type: "remember", memory_id: "m1", domain: "alpha.team" }) }),
+  ));
+  await expect(page.locator(".mrib .live-feed")).toContainText("Happening now");
+  await expect(page.locator(".mrib .live-feed")).toContainText("Memory saved");
+  await page.locator(".mrib .ms-connectome").click();
+  await expect(page.locator(".mrib .ms-connectome")).toHaveAttribute("aria-pressed", "true");
+  await page.locator(".mrib .ms-memory").click();
+  await expect(page.locator(".mrib .ms-memory")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Control+k");
+  const spotlight = page.getByRole("dialog", { name: "Search CEREBRUM" });
+  await expect(spotlight).toBeVisible();
+  await spotlight.getByRole("searchbox").fill("Spotlight");
+  await expect(spotlight.getByRole("option", { name: /Spotlight verified memory/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(spotlight).toHaveCount(0);
 });
 
 for (const asset of ["/ui/css/sage.css", "/ui/js/vendor/preact.umd.js"]) {

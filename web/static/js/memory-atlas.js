@@ -113,6 +113,8 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     selected,
     arrivals,
     arrivalStart = -Infinity,
+    livePulse = null,
+    livePulseStart = -Infinity,
     ageLayout = false,
     origins,
     positions = [],
@@ -399,12 +401,41 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     }
     for (const n of positions) if (n !== focus) drawNode(n);
     if (focus) drawNode(focus);
+    const pulseT = still ? 1 : clamp((now - livePulseStart) / 1150, 0, 1);
+    if (pulseT < 1 && livePulse) {
+      const target =
+        (livePulse.id && index.get(livePulse.id)) ||
+        (livePulse.domain && positions.find((n) => n.domain === livePulse.domain)) ||
+        null;
+      const px = target ? target.x : w * 0.5;
+      const py = target ? target.y : h * 0.5;
+      const maxR = target ? 38 : Math.min(w, h) * 0.34;
+      const rPulse = 6 + maxR * (1 - (1 - pulseT) ** 3);
+      const tone =
+        livePulse.kind === "recall" || livePulse.kind === "search" || livePulse.kind === "hybrid"
+          ? "#39d0ff"
+          : livePulse.kind === "pipeline_send" || livePulse.kind === "pipeline_complete" || livePulse.kind === "connectome" || livePulse.kind === "agent"
+            ? "#c08bff"
+            : livePulse.kind === "block" || livePulse.kind === "consensus"
+              ? "#6cc0ff"
+              : "#5ee2a0";
+      ctx.save();
+      ctx.globalCompositeOperation = "screen";
+      ctx.globalAlpha = (1 - pulseT) ** 2 * (target ? 0.85 : 0.38);
+      ctx.strokeStyle = tone;
+      ctx.lineWidth = target ? 2 : 1.5;
+      ctx.beginPath();
+      ctx.arc(px, py, rPulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
     if (reproject) onProject?.(positions);
     if (
       moving ||
       (!drag && (vx || vy)) ||
       phase < 1 ||
       ripple < 1 ||
+      pulseT < 1 ||
       scanning ||
       origins
     )
@@ -503,7 +534,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
       raf = 0;
       vx = vy = 0;
       drag = null;
-      arrivalStart = layoutStart = birth = -Infinity;
+      arrivalStart = livePulseStart = layoutStart = birth = -Infinity;
       // Don't replay inertia or an unfinished transition on return.
       yaw = camera.yaw;
       pitch = camera.pitch;
@@ -533,6 +564,13 @@ function mountAtlas(canvas, points, onSelect, onProject) {
           !document.hidden &&
           !motion.matches
             ? options.arrivals.start
+            : -Infinity;
+      }
+      if (options.pulse?.start && options.pulse.start !== livePulse?.start) {
+        livePulse = options.pulse;
+        livePulseStart =
+          onscreen && !document.hidden && !motion.matches
+            ? options.pulse.start
             : -Infinity;
       }
       arrivals = options.arrivals;

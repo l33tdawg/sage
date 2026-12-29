@@ -85,6 +85,7 @@ function MemoryMap({
   pausePlayback,
   names,
   arrivals,
+  pulse,
   snapshot,
   drill,
   records,
@@ -129,10 +130,11 @@ function MemoryMap({
       opacity,
       age: signal === "age",
       arrivals,
+      pulse,
       spin: spin && !flat && !reduced,
       flow: flat || reduced ? "off" : flow,
     }),
-    [opacity, spin, flow, flat, reduced, signal, arrivals],
+    [opacity, spin, flow, flat, reduced, signal, arrivals, pulse],
   );
   // This is a display filter, never a change to thread membership or evidence.
   const visible = useMemo(

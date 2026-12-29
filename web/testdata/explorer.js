@@ -1745,6 +1745,8 @@
         b.textContent.includes("Original finding"),
       ),
     );
+    const timeDisclosure = find(".mx-time-disclosure");
+    if (timeDisclosure && !timeDisclosure.open) find(".mx-time-summary")?.click();
     const earlier = find('[aria-label="Previous filing time"]');
     const later = find('[aria-label="Next filing time"]');
     const timeSlider = find('[aria-label="Creation time"]');

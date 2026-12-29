@@ -802,8 +802,14 @@ function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onS
         try { return localStorage.getItem('sage-brain-domain-guide') === 'true'; } catch { return false; }
     });
     const [collapsed, setCollapsed] = useState(() => {
-        try { return localStorage.getItem('sage-brain-domains-collapsed') === 'true'; } catch { return false; }
+        try {
+            const saved = localStorage.getItem('sage-brain-domains-collapsed');
+            if (saved === 'true') return true;
+            if (saved === 'false') return false;
+        } catch {}
+        return true;
     });
+    const effectiveCollapsed = (docked || Boolean(selectedDomain)) ? false : collapsed;
     const panelRef = useRef(null);
 
     useEffect(() => {
@@ -1098,20 +1104,25 @@ function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onS
     const showAutomaticRepairNotice = !repairExplicitlyResolved &&
         (repairActive || repairFinishedWithResidue || projectionNotice);
     return html`<${Fragment}>
-    <aside ref=${panelRef} class="brain-domain-inventory ${collapsed ? 'collapsed' : ''}" aria-label="Local and shared domains">
+    <aside ref=${panelRef} class="brain-domain-inventory ${effectiveCollapsed ? 'collapsed' : ''}" aria-label="Local and shared domains"
+        onFocusCapture=${event => {
+            if (docked && collapsed && !event.target.closest('[aria-label="Hide domain sources"]')) {
+                setCollapsed(false);
+            }
+        }}>
         <div class="brain-domain-head" data-domain-drag-handle>
             <div>
                 <strong>Domain sources</strong>
                 <span>${inventory.localDomains.length} local · ${inventory.sharedDomains.length} shared</span>
             </div>
             <div class="brain-domain-head-actions">
-                ${!collapsed && html`<button type="button" onClick=${toggleGuide}
+                ${!effectiveCollapsed && html`<button type="button" onClick=${toggleGuide}
                     aria-expanded=${showGuide}>${showGuide ? 'Less' : 'How to read'}</button>`}
-                ${!docked && html`<button type="button" class="brain-domain-reset" onClick=${resetLayout} title="Reset panel position and size">Reset</button>`}
+                ${!docked && !effectiveCollapsed && html`<button type="button" class="brain-domain-reset" onClick=${resetLayout} title="Reset panel position and size">Reset</button>`}
                 <button type="button" onClick=${toggle}
-                    aria-expanded=${!collapsed}
-                    aria-label=${collapsed ? 'Show domain sources' : 'Hide domain sources'}>
-                    ${collapsed ? 'Show' : 'Hide'}
+                    aria-expanded=${!effectiveCollapsed}
+                    aria-label=${effectiveCollapsed ? 'Show domain sources' : 'Hide domain sources'}>
+                    ${effectiveCollapsed ? 'Show' : 'Hide'}
                 </button>
             </div>
         </div>
@@ -1127,7 +1138,7 @@ function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onS
                 `}
             </div>
         `}
-        ${!collapsed && html`<div class="brain-domain-body">
+        ${!effectiveCollapsed && html`<div class="brain-domain-body">
             ${showGuide && html`<section class="brain-domain-guide" aria-label="How to read the brain">
                 <p>SAGE captures episodic memories; corroboration and decay shape what consolidates.</p>
                 <div class="brain-domain-guide-grid">
@@ -1243,14 +1254,14 @@ function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onS
 // MriView — the 3D MRI memory-brain, rendered natively (the dashboard's
 // X-Frame-Options/CSP forbid iframing, so we mount the shared renderer
 // directly). Reads /v1/dashboard/memory/graph.
-function MriView({ sse }) {
+function MriView({ sse, onInspectMemory, initialMode, initialDomain }) {
     const ref = useRef(null);
     const [inventory, setInventory] = useState(null);
     const [projectionAvailability, setProjectionAvailability] = useState('loading');
     const [graphAvailability, setGraphAvailability] = useState('importing');
-    const [mriMode, setMriMode] = useState('memory');
-    const [selectedDomain, setSelectedDomain] = useState('');
-    const domainForMount = useRef('');
+    const [mriMode, setMriMode] = useState(initialMode === 'connectome' ? 'connectome' : 'memory');
+    const [selectedDomain, setSelectedDomain] = useState(initialDomain || '');
+    const domainForMount = useRef(initialDomain || '');
     const [inventoryRevision, setInventoryRevision] = useState(0);
     useEffect(() => {
         // Drop both the parent summary and the sidebar's filter, peer names
@@ -1307,8 +1318,10 @@ function MriView({ sse }) {
             cleanup = mountMriBrain(element, {
                 showScan: false,
                 showDomainLegend: false,
+                mode: initialMode === 'connectome' ? 'connectome' : 'memory',
                 initialDomain: domainForMount.current,
                 sse,
+                onInspectMemory,
             });
         }).catch(failed).finally(() => clearTimeout(deadline));
         return () => {
@@ -15465,7 +15478,14 @@ function RemoteConnectPanel({ agents, onOpenChatGPT }) {
 function ExplorerPage({ sse, panelOpen, checkRoster }) {
     const [setup, setSetup] = useState(null);
     const [library, setLibrary] = useState(false);
-    const [initial, setInitial] = useState(null);
+    const [initial, setInitial] = useState(() => {
+        const qs = String(window.location.hash || '').split('?')[1];
+        if (!qs) return null;
+        const params = new URLSearchParams(qs);
+        const id = params.get('id') || '';
+        const domain = params.get('domain') || '';
+        return id || domain ? { id: id || null, domain } : null;
+    });
     const close = () => setSetup(null);
     useLayoutEffect(() => {
         const off = ['access', 'recovery'].map(event => sse?.on(event, close));
@@ -17289,8 +17309,8 @@ function StartupStatus({ failed, retry, locking = false }) {
 function pageFromHash(requestedHash) {
     const hash = (String(requestedHash || '').slice(1) || '/').split('?')[0];
     if (hash === '/overview') return 'overview';
-    if (hash === '/brain') return 'brain';
-    if (hash === '/explore' || hash === '/' || hash === '') return 'explore';
+    if (hash === '/brain' || hash === '/' || hash === '') return 'brain';
+    if (hash === '/explore') return 'explore';
     if (hash === '/search') return 'search';
     if (hash === '/tasks' || hash === '/pipeline') return 'tasks';
     if (hash === '/settings') return 'settings';
@@ -17298,7 +17318,194 @@ function pageFromHash(requestedHash) {
     if (hash === '/network') return 'network';
     if (hash === '/access') return 'access';
     if (hash === '/federation') return 'federation';
-    return 'explore';
+    return 'brain';
+}
+
+function BrainSpotlight({ open, onClose, onNavigate, onOpenHelp, onLock, isEncrypted }) {
+    const [query, setQuery] = useState('');
+    const [selectedIdx, setSelectedIdx] = useState(0);
+    const [domains, setDomains] = useState([]);
+    const [agents, setAgents] = useState([]);
+    const [memories, setMemories] = useState([]);
+    const [searching, setSearching] = useState(false);
+    const inputRef = useRef(null);
+    const prevFocusRef = useRef(null);
+
+    useEffect(() => {
+        if (!open) {
+            setQuery('');
+            setSelectedIdx(0);
+            setMemories([]);
+            return;
+        }
+        prevFocusRef.current = document.activeElement;
+        requestAnimationFrame(() => inputRef.current?.focus());
+        let alive = true;
+        Promise.allSettled([fetchStats(), fetchAgents()]).then(([statsRes, agentsRes]) => {
+            if (!alive) return;
+            if (statsRes.status === 'fulfilled' && statsRes.value?.by_domain) {
+                const rows = Object.entries(statsRes.value.by_domain)
+                    .map(([name, count]) => ({ name, count: Number(count) || 0 }))
+                    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+                setDomains(rows);
+            }
+            if (agentsRes.status === 'fulfilled' && Array.isArray(agentsRes.value?.agents)) {
+                setAgents(agentsRes.value.agents);
+            }
+        });
+        return () => {
+            alive = false;
+            const prev = prevFocusRef.current;
+            if (prev && prev.isConnected && typeof prev.focus === 'function') {
+                requestAnimationFrame(() => prev.focus({ preventScroll: true }));
+            }
+        };
+    }, [open]);
+
+    useEffect(() => {
+        if (!open) return;
+        const q = query.trim();
+        if (q.length < 2) {
+            setMemories([]);
+            setSearching(false);
+            return;
+        }
+        let alive = true;
+        setSearching(true);
+        const timer = setTimeout(() => {
+            fetchMemories({ q, limit: 6, status: 'committed' }).then(res => {
+                if (!alive) return;
+                setMemories(Array.isArray(res?.memories) ? res.memories : []);
+            }).catch(() => {
+                if (alive) setMemories([]);
+            }).finally(() => {
+                if (alive) setSearching(false);
+            });
+        }, 160);
+        return () => {
+            alive = false;
+            clearTimeout(timer);
+        };
+    }, [open, query]);
+
+    const q = query.trim().toLowerCase();
+    const views = [
+        { id: 'v-brain', group: 'Views', title: '3D Brain · Memories', sub: 'Living 3D memory constellation', action: () => onNavigate('brain') },
+        { id: 'v-connectome', group: 'Views', title: '3D Brain · Agents (Connectome)', sub: 'Live agent-to-agent synapse traffic', action: () => onNavigate('brain?mode=connectome') },
+        { id: 'v-explore', group: 'Views', title: 'Memory explorer', sub: 'Inspect records, audit trails, links & time travel', action: () => onNavigate('explore') },
+        { id: 'v-search', group: 'Views', title: 'Search library', sub: 'Full-text & semantic search across all memories', action: () => onNavigate('search') },
+        { id: 'v-tasks', group: 'Views', title: 'Tasks & messages', sub: 'Shared task board and agent inbox', action: () => onNavigate('tasks') },
+        { id: 'v-import', group: 'Views', title: 'Import conversations', sub: 'Bring in ChatGPT, Claude, Gemini & JSONL', action: () => onNavigate('import') },
+        { id: 'v-overview', group: 'Views', title: 'Node health', sub: 'Consensus status, Ollama, reranker & uptime', action: () => onNavigate('overview') },
+        { id: 'v-agents', group: 'Views', title: 'Agents', sub: 'Registered AI identities & keys', action: () => onNavigate('network') },
+        { id: 'v-access', group: 'Views', title: 'Access Controls', sub: 'Domain permissions & clearance', action: () => onNavigate('access') },
+        { id: 'v-federation', group: 'Views', title: 'Federation', sub: 'Sharing & Sync with other SAGE nodes', action: () => onNavigate('federation') },
+        { id: 'v-settings', group: 'Views', title: 'Settings', sub: 'Encryption, recall, backups & updates', action: () => onNavigate('settings') },
+        { id: 'v-help', group: 'Views', title: 'Help guide', sub: 'Setup, recovery & troubleshooting', action: () => onOpenHelp() },
+        ...(isEncrypted ? [{ id: 'v-lock', group: 'Views', title: 'Lock CEREBRUM', sub: 'Encrypt & lock this session immediately', action: () => onLock() }] : []),
+    ];
+
+    const matchedMemories = memories.map(m => {
+        const memId = m.memory_id || m.id;
+        return {
+            id: 'm-' + memId,
+            group: 'Memories',
+            title: (m.content || '').slice(0, 110) || memId,
+            sub: `${m.domain || 'general'} · ${m.memory_type || 'memory'}`,
+            action: () => onNavigate('explore?id=' + encodeURIComponent(memId)),
+        };
+    });
+    const matchedDomains = (q ? domains.filter(d => d.name.toLowerCase().includes(q)) : domains)
+        .slice(0, q ? 5 : 4)
+        .map(d => ({
+            id: 'd-' + d.name,
+            group: 'Domains',
+            title: d.name,
+            sub: `${d.count.toLocaleString()} ${d.count === 1 ? 'memory' : 'memories'} · Open lobe in 3D Brain`,
+            action: () => onNavigate('brain?domain=' + encodeURIComponent(d.name)),
+        }));
+    const matchedAgents = (q ? agents.filter(a => {
+        const hay = `${a.display_name || ''} ${a.name || ''} ${a.id || ''}`.toLowerCase();
+        return hay.includes(q);
+    }) : [])
+        .slice(0, 4)
+        .map(a => ({
+            id: 'a-' + (a.id || a.name),
+            group: 'Agents',
+            title: a.display_name || a.name || a.id,
+            sub: `${a.role || 'member'} · Open in Agents`,
+            action: () => onNavigate('network'),
+        }));
+    const matchedViews = (q ? views.filter(v => `${v.title} ${v.sub}`.toLowerCase().includes(q)) : views.slice(0, 6));
+
+    const items = q
+        ? [...matchedMemories, ...matchedDomains, ...matchedAgents, ...matchedViews]
+        : [...matchedViews, ...matchedDomains];
+
+    useEffect(() => {
+        setSelectedIdx(idx => items.length ? Math.min(idx, items.length - 1) : 0);
+    }, [items.length, q]);
+
+    if (!open) return null;
+
+    const runItem = item => {
+        if (!item) return;
+        onClose();
+        item.action();
+    };
+
+    const onKeyDown = e => {
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            onClose();
+        } else if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setSelectedIdx(i => items.length ? (i + 1) % items.length : 0);
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setSelectedIdx(i => items.length ? (i - 1 + items.length) % items.length : 0);
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            runItem(items[selectedIdx]);
+        }
+    };
+
+    return html`<div class="spotlight-backdrop" role="presentation" onClick=${e => { if (e.target === e.currentTarget) onClose(); }}>
+        <div class="spotlight-dialog" role="dialog" aria-modal="true" aria-label="Search CEREBRUM" onKeyDown=${onKeyDown}>
+            <div class="spotlight-input-row">
+                <svg class="spotlight-search-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+                <input ref=${inputRef} class="spotlight-input" type="search" value=${query}
+                    onInput=${e => { setQuery(e.currentTarget.value); setSelectedIdx(0); }}
+                    placeholder="Search memories, domains, agents, or jump anywhere…"
+                    aria-label="Search memories, domains, agents, or jump anywhere" />
+                <kbd class="spotlight-kbd">Esc</kbd>
+            </div>
+            <div class="spotlight-results" role="listbox" aria-label="Quick results">
+                ${searching && html`<div class="spotlight-status">Searching memories…</div>`}
+                ${!searching && items.length === 0 && html`<div class="spotlight-status">No matches for “${query.trim()}”.</div>`}
+                ${items.map((item, idx) => {
+                    const showHeader = idx === 0 || items[idx - 1].group !== item.group;
+                    return html`<${Fragment} key=${item.id}>
+                        ${showHeader && html`<div class="spotlight-group">${item.group}</div>`}
+                        <button type="button" role="option" aria-selected=${idx === selectedIdx}
+                            class="spotlight-item ${idx === selectedIdx ? 'selected' : ''}"
+                            onMouseEnter=${() => setSelectedIdx(idx)}
+                            onClick=${() => runItem(item)}>
+                            <span class="spotlight-item-title">${item.title}</span>
+                            <span class="spotlight-item-sub">${item.sub}</span>
+                        </button>
+                    </${Fragment}>`;
+                })}
+            </div>
+            <div class="spotlight-foot">
+                <span>↑↓ Navigate</span>
+                <span>↵ Open</span>
+                <span>⌘K Toggle</span>
+            </div>
+        </div>
+    </div>`;
 }
 
 function App() {
@@ -17320,6 +17527,7 @@ function App() {
     const [hashRouteRevision, setHashRouteRevision] = useState(0);
     const [sseConnected, setSseConnected] = useState(false);
     const [showHelp, setShowHelp] = useState(false);
+    const [showSpotlight, setShowSpotlight] = useState(false);
     // null while checking, false when dismissed, 'first' or 'review' while open.
     // Don't start a WebGL scene behind setup or a direct Explorer route.
     const [showOnboarding, setShowOnboarding] = useState(null);
@@ -17422,6 +17630,7 @@ function App() {
     const requestLock = useCallback(() => {
         setIsEncrypted(true);
         setShowHelp(false);
+        setShowSpotlight(false);
         setAuthState('locking');
     }, []);
     window.__sageLock = requestLock;
@@ -17597,12 +17806,27 @@ function App() {
 
     useEffect(() => {
         if (authState !== 'ready') return;
+        const onSpotlightKey = event => {
+            if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
+                if (document.querySelector('dialog[open]') || showOnboarding) return;
+                event.preventDefault();
+                setShowSpotlight(open => !open);
+            }
+        };
+        window.addEventListener('keydown', onSpotlightKey);
+        return () => window.removeEventListener('keydown', onSpotlightKey);
+    }, [authState, showOnboarding]);
+
+    useEffect(() => {
+        if (authState !== 'ready') return;
 
         const sse = new SSEClient();
         sse.connect();
         sseRef.current = sse;
         setSseClient(sse);
         sse.on('connection', (data) => setSseConnected(data.connected));
+        sse.on('access', () => setShowSpotlight(false));
+        sse.on('recovery', () => setShowSpotlight(false));
 
         // Hash routing. Every same-document entry gets a stable position so a
         // cancelled Back/Forward or direct hash push can be reversed without
@@ -17610,8 +17834,8 @@ function App() {
         function applyHash(requestedHash) {
             const hash = (requestedHash.slice(1) || '/').split('?')[0]; // strip ?query (e.g. /search?agent=…) for page matching
             if (hash === '/overview') setPage('overview');
-            else if (hash === '/brain') setPage('brain');
-            else if (hash === '/explore' || hash === '/' || hash === '') setPage('explore');
+            else if (hash === '/brain' || hash === '/' || hash === '') { setPage('brain'); setHashRouteRevision(current => current + 1); }
+            else if (hash === '/explore') { setPage('explore'); setHashRouteRevision(current => current + 1); }
             else if (hash === '/search') { setPage('search'); setHashRouteRevision(current => current + 1); }
             else if (hash === '/tasks') setPage('tasks');
             else if (hash === '/settings') setPage('settings');
@@ -17623,7 +17847,7 @@ function App() {
             }
             else if (hash === '/pipeline') setPage('tasks'); // legacy deep-link: the message bus lives in Tasks > Messages now
             else if (hash === '/federation') setPage('federation');
-            else setPage('explore');
+            else setPage('brain');
         }
         const navigator = createAccessControlHistoryNavigator({
             getHash: () => window.location.hash || '#/',
@@ -17705,11 +17929,9 @@ function App() {
                 <span class="sidebar-brand">SAGE</span>
             </div>
             <div class="sidebar-section-label">Workspace</div>
-            <button class="sidebar-btn ${page === 'explore' ? 'active' : ''}" aria-current=${page === 'explore' ? 'page' : undefined} onClick=${() => navigate('explore')} title="Memory explorer" aria-label="Memory explorer"
-                data-tooltip-title="Memory explorer" data-tooltip="Browse, inspect, and trace committed memories with map and timeline views." data-tooltip-placement="right">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                    <circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 11l6-4M9 13l6 4"/>
-                </svg>
+            <button class="sidebar-btn ${page === 'brain' ? 'active' : ''}" aria-current=${page === 'brain' ? 'page' : undefined} onClick=${() => navigate('brain')} title="Cerebrum - your brain home" aria-label="Cerebrum - your brain home"
+                data-tooltip-title="3D Brain" data-tooltip="Explore your memories as a living 3D brain. Select a memory to inspect its content and relationships." data-tooltip-placement="right">
+                ${icons.brain}
             </button>
             <button class="sidebar-btn ${page === 'overview' ? 'active' : ''}" aria-current=${page === 'overview' ? 'page' : undefined} onClick=${e => {
                     if (page !== 'explore') return navigate('overview');
@@ -17719,9 +17941,11 @@ function App() {
                 data-tooltip-title="Node health" data-tooltip="See node health, consensus progress, local agents, federation links, and the memory engine at a glance." data-tooltip-placement="right">
                 ${icons.overview}
             </button>
-            <button class="sidebar-btn ${page === 'brain' ? 'active' : ''}" aria-current=${page === 'brain' ? 'page' : undefined} onClick=${() => navigate('brain')} title="Cerebrum - your brain home" aria-label="Cerebrum - your brain home"
-                data-tooltip-title="3D Brain" data-tooltip="Explore your memories as a living 3D brain. Select a memory to inspect its content and relationships." data-tooltip-placement="right">
-                ${icons.brain}
+            <button class="sidebar-btn ${page === 'explore' ? 'active' : ''}" aria-current=${page === 'explore' ? 'page' : undefined} onClick=${() => navigate('explore')} title="Memory explorer" aria-label="Memory explorer"
+                data-tooltip-title="Memory explorer" data-tooltip="Browse, inspect, and trace committed memories with map and timeline views." data-tooltip-placement="right">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                    <circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 11l6-4M9 13l6 4"/>
+                </svg>
             </button>
             <button class="sidebar-btn ${page === 'search' ? 'active' : ''}" aria-current=${page === 'search' ? 'page' : undefined} onClick=${() => navigate('search')} title="Search - find memories" aria-label="Search - find memories"
                 data-tooltip-title="Search" data-tooltip="Find, filter, inspect, tag, transfer, or forget memories across the whole node." data-tooltip-placement="right">
@@ -17801,6 +18025,14 @@ function App() {
                         }
                     }}>CEREBRUM <span class="sage-version" title="SAGE release">${sageVersion}</span> <span class="topbar-sep" aria-hidden="true">/</span> <span class="topbar-page">${PAGE_LABELS[page] || 'Your SAGE Brain'}</span></h1>
                 <div class="spacer"></div>
+                <button type="button" class="spotlight-trigger" onClick=${() => setShowSpotlight(true)}
+                    title="Search brain (⌘K)" aria-label="Search brain">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                    </svg>
+                    <span class="spotlight-trigger-label">Search brain…</span>
+                    <kbd>⌘K</kbd>
+                </button>
                 ${isEncrypted && html`
                     <button class="lock-btn" title="Lock CEREBRUM" aria-label="Lock CEREBRUM" onClick=${requestLock}>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="16" height="16" aria-hidden="true" focusable="false">
@@ -17838,7 +18070,7 @@ function App() {
             ${page === 'overview' && html`<${OverviewPage} sse=${sseRef.current} />`}
             ${page === 'explore' && sseClient && html`
                 <${ExplorerLockContext.Provider} value=${isEncrypted ? requestLock : null}>
-                    <${ExplorerPage} checkRoster=${height => showPanel({ rosterHeight: height })} panelOpen=${!!explorerPanel} sse=${sseClient} />
+                    <${ExplorerPage} key=${`explore-route-${String(window.location.hash || '').split('?')[1] || ''}`} checkRoster=${height => showPanel({ rosterHeight: height })} panelOpen=${!!explorerPanel} sse=${sseClient} />
                 </${ExplorerLockContext.Provider}>
                 ${explorerPanel === 'import' && html`<${ImportReview} sse=${sseRef.current} close=${()=>showPanel(null)} legacy=${()=>navigate('import')} />`}
                 ${(explorerPanel === 'readings' || explorerPanel?.rosterHeight) && html`<${NodeHealth} targetHeight=${explorerPanel.rosterHeight} sse=${sseRef.current} close=${()=>showPanel(null)}
@@ -17847,7 +18079,18 @@ function App() {
                 ${explorerPanel === 'embed' && html`<${EmbeddingsSetupModal} onClose=${()=>showPanel('readings')} />`}
                 ${explorerPanel === 'rank' && html`<${RerankerSetupModal} onClose=${()=>showPanel('readings')} />`}
             `}
-            ${page === 'brain' && showOnboarding === false && html`<${MriView} sse=${sseRef.current} />`}
+            ${page === 'brain' && showOnboarding === false && (() => {
+                const qs = String(window.location.hash || '').split('?')[1] || '';
+                const params = new URLSearchParams(qs);
+                const brainMode = params.get('mode') === 'connectome' ? 'connectome' : 'memory';
+                const brainDomain = params.get('domain') || '';
+                return html`<${MriView} key=${`brain-${brainMode}-${brainDomain}`} sse=${sseClient} initialMode=${brainMode} initialDomain=${brainDomain} onInspectMemory=${(id, domain) => {
+                    const nextParams = new URLSearchParams();
+                    if (id) nextParams.set('id', id);
+                    if (domain) nextParams.set('domain', domain);
+                    navigate('explore' + (nextParams.toString() ? '?' + nextParams.toString() : ''));
+                }} />`;
+            })()}
             ${page === 'search' && html`<${SearchPage} key=${`search-route-${hashRouteRevision}`} sse=${sseRef.current} />`}
             ${page === 'tasks' && html`<${TasksPage} sse=${sseRef.current} />`}
             ${page === 'import' && html`<${ImportPage} sse=${sseRef.current} />`}
@@ -17857,6 +18100,8 @@ function App() {
             ${page === 'settings' && html`<${SettingsPage} onRunSetup=${reviewSetup} requestedTab=${settingsTabRequest} />`}
         </main>
         ${showHelp && html`<${HelpOverlay} textSize=${textSize} onClose=${() => setShowHelp(false)} initialSection=${helpSection} />`}
+        <${BrainSpotlight} open=${showSpotlight} onClose=${() => setShowSpotlight(false)}
+            onNavigate=${navigate} onOpenHelp=${openHelp} onLock=${requestLock} isEncrypted=${isEncrypted} />
     </${TooltipsContext.Provider}>`;
 }
 
