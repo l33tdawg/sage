@@ -1170,8 +1170,16 @@ html.sage-native-macos .top-bar:has(.mx-menu) {
     .status-bar-row .chain-activity-latest { display: none; }
 }
 @media (max-width: 560px) {
+    .status-bar-row { flex-wrap: wrap; }
+    .status-bar-row .health-bar { flex: 1 1 100%; }
+    .status-bar-row .chain-activity-toggle {
+        flex: 1 1 100%;
+        justify-content: flex-start;
+        border-left: 0;
+        border-top: 1px solid var(--border);
+        padding: 3px 10px;
+    }
     .status-bar-row .chain-activity-expand-hint { display: none; }
-    .status-bar-row .chain-activity-toggle { padding: 4px 8px; }
 }
 
 .chain-activity-log {
