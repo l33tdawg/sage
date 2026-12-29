@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -345,7 +347,76 @@ func selfHealKnownMCPConfigs(sageHome, execPath string) []error {
 			errs = append(errs, fmt.Errorf("refresh %s: %w", item.path, err))
 		}
 	}
+	if runtime.GOOS == "darwin" {
+		for _, linkPath := range []string{
+			filepath.Join(sageHome, "bin", "sage-gui"),
+			"/usr/local/bin/sage-gui",
+		} {
+			if symErr := refreshLegacyMacCLISymlink(linkPath, execPath); symErr != nil {
+				errs = append(errs, symErr)
+			}
+		}
+	}
 	return errs
+}
+
+// refreshLegacyMacCLISymlink repoints a stale v11 CLI symlink
+// (`<App>.app/Contents/MacOS/sage-gui`) to the v12 native-shell bundled daemon
+// (`<App>.app/Contents/Resources/binaries/sage-gui`) when the old path no
+// longer exists. Non-symlinks, symlinks pointing elsewhere, and unwritable
+// system directories are left untouched.
+func refreshLegacyMacCLISymlink(linkPath, execPath string) error {
+	const v12Suffix = ".app/Contents/Resources/binaries/sage-gui"
+	cleanExec := filepath.Clean(execPath)
+	if !strings.HasSuffix(cleanExec, v12Suffix) {
+		return nil
+	}
+	appPrefix := strings.TrimSuffix(cleanExec, "/Contents/Resources/binaries/sage-gui")
+	legacyTarget := filepath.Join(appPrefix, "Contents", "MacOS", "sage-gui")
+
+	fi, err := os.Lstat(linkPath)
+	if err != nil {
+		if os.IsNotExist(err) || os.IsPermission(err) {
+			return nil
+		}
+		return fmt.Errorf("inspect symlink %s: %w", linkPath, err)
+	}
+	if fi.Mode()&os.ModeSymlink == 0 {
+		return nil
+	}
+	currentTarget, err := os.Readlink(linkPath)
+	if err != nil {
+		return fmt.Errorf("read symlink %s: %w", linkPath, err)
+	}
+	if !filepath.IsAbs(currentTarget) {
+		currentTarget = filepath.Join(filepath.Dir(linkPath), currentTarget)
+	}
+	if filepath.Clean(currentTarget) != legacyTarget {
+		return nil
+	}
+	if _, statErr := os.Lstat(legacyTarget); !os.IsNotExist(statErr) {
+		return nil
+	}
+
+	var rnd [8]byte
+	if _, randErr := rand.Read(rnd[:]); randErr != nil {
+		return fmt.Errorf("refresh symlink %s: %w", linkPath, randErr)
+	}
+	tmpLink := filepath.Join(filepath.Dir(linkPath), ".sage-gui."+hex.EncodeToString(rnd[:])+".tmp")
+	if linkErr := os.Symlink(cleanExec, tmpLink); linkErr != nil {
+		if os.IsPermission(linkErr) {
+			return nil
+		}
+		return fmt.Errorf("stage symlink %s: %w", linkPath, linkErr)
+	}
+	if renameErr := os.Rename(tmpLink, linkPath); renameErr != nil {
+		_ = os.Remove(tmpLink)
+		if os.IsPermission(renameErr) {
+			return nil
+		}
+		return fmt.Errorf("replace symlink %s: %w", linkPath, renameErr)
+	}
+	return nil
 }
 
 // sameFilesystemPath compares cleaned absolute paths and, when both sides

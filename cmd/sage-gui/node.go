@@ -1203,25 +1203,6 @@ func runServe(startupProof string) (rerr error) {
 			logger.Info().Int("removed", pruned).Int("keep", snapshot.DefaultRecoveryKeep).Msg("recovery executable retention pruned stale binaries at boot")
 		}
 	}()
-	startWorker(func() {
-		start := time.Now()
-		if ftsErr := sqliteStore.BackfillFTS(ctx); ftsErr != nil {
-			logger.Warn().Err(ftsErr).Msg("FTS5 backfill failed — text search may be incomplete")
-			return
-		}
-		logger.Info().Dur("elapsed", time.Since(start)).Msg("FTS5 backfill complete (or already current)")
-	})
-	startWorker(func() {
-		start := time.Now()
-		n, embErr := sqliteStore.MigrateEmbeddingEncoding(ctx)
-		if embErr != nil {
-			logger.Warn().Err(embErr).Int("converted", n).Msg("embedding encoding migration stopped — legacy rows still decode, retried next boot")
-			return
-		}
-		if n > 0 {
-			logger.Info().Int("converted", n).Dur("elapsed", time.Since(start)).Msg("embeddings rewritten as packed float32")
-		}
-	})
 
 	embedProvider := createEmbeddingProvider(cfg, logger)
 	// Detect a store written in a different vector space than the active embedder
@@ -2471,6 +2452,29 @@ func runServe(startupProof string) (rerr error) {
 			}
 		})
 	}
+
+	// Launch SQLite projection maintenance only AFTER the REST/CEREBRUM
+	// listener is bound and serving so background FTS or embedding migrations
+	// can never contend on SQLite writeMu ahead of startup/unlock.
+	startWorker(func() {
+		start := time.Now()
+		if ftsErr := sqliteStore.BackfillFTS(ctx); ftsErr != nil {
+			logger.Warn().Err(ftsErr).Msg("FTS5 backfill failed — text search may be incomplete")
+			return
+		}
+		logger.Info().Dur("elapsed", time.Since(start)).Msg("FTS5 backfill complete (or already current)")
+	})
+	startWorker(func() {
+		start := time.Now()
+		n, embErr := sqliteStore.MigrateEmbeddingEncoding(ctx)
+		if embErr != nil {
+			logger.Warn().Err(embErr).Int("converted", n).Msg("embedding encoding migration stopped — legacy rows still decode, retried next boot")
+			return
+		}
+		if n > 0 {
+			logger.Info().Int("converted", n).Dur("elapsed", time.Since(start)).Msg("embeddings rewritten as packed float32")
+		}
+	})
 
 	// Start the per-node memory auto-voter: one node, one vote, signed with the
 	// node's OWN consensus validator key (priv_validator_key.json). No validator-set

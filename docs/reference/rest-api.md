@@ -1,4 +1,4 @@
-<!-- Reconciled through SAGE v12.0.0-beta.5. Cite file:line when behavior is non-obvious. -->
+<!-- Reconciled through SAGE v12.0.0-beta.6. Cite file:line when behavior is non-obvious. -->
 
 [Local Secrets and credential checks](secrets.md): share only opaque references. Neither REST nor MCP can resolve them.
 
@@ -3150,7 +3150,7 @@ verified for this caller or resolved from a matching legacy snapshot can be
 accepted locally during an outage. Delivery waits for the peer to return and pass
 the fresh live authorization preflight above.
 
-**Size caps → HTTP 413.** `payload` is capped at 256 KiB and `intent` at 8 KiB (`MaxPipeContentBytes`/`MaxPipeIntentBytes`, `internal/store/store.go:864-866`). The REST handler fast-fails an over-cap request with **413** before the store write; the store enforces the same caps at the `InsertPipeline` chokepoint (`internal/store/sqlite.go:6854` declaration, `:6856` payload, `:6859` intent) as defense in depth, mapping `ErrPipePayloadTooLarge`/`ErrPipeIntentTooLarge` (`store.go:891-893`) to 413.
+**Size caps → HTTP 413.** `payload` is capped at 256 KiB and `intent` at 8 KiB (`MaxPipeContentBytes`/`MaxPipeIntentBytes`, `internal/store/store.go:864-866`). The REST handler fast-fails an over-cap request with **413** before the store write; the store enforces the same caps at the `InsertPipeline` chokepoint (`internal/store/sqlite.go:6860` declaration, `:6862` payload, `:6865` intent) as defense in depth, mapping `ErrPipePayloadTooLarge`/`ErrPipeIntentTooLarge` (`store.go:891-893`) to 413.
 
 **Open-message quota → HTTP 429.** A single verified agent identity may hold at most 256 non-terminal (pending or claimed) TTL-bound pipeline rows, while durable canonical Messages have a separate 1,024-row ceiling (`MaxOpenPipesPerAgent`/`MaxOpenDurableMessagesPerAgent`). A durable row is one whose `expires_at` is more than 48 hours after `created_at`, including the canonical 100-year default; the split prevents the legacy transient-pipe cap from permanently wedging a sender whose durable outbox cannot age out. A node caps 10,000 non-terminal rows across all requesters (`MaxOpenPipesGlobal`). Index-backed COUNTs and INSERT run under the same write critical section, so parallel sends cannot race past any cap. Over-quota inserts are rejected as **429** with problem type `https://sage.dev/errors/pipe-quota` (`ErrPipeQuotaPerAgent`/`ErrMessageQuotaPerAgent`/`ErrPipeQuotaGlobal`), keyed on the Ed25519-verified `from_agent`, not the spoofable rate-limit header. Transient-pipe and global quota refusals include `Retry-After: 5`; durable-message exhaustion omits `Retry-After` because waiting alone cannot free it — a recipient must reply or close open work first.
 
@@ -3220,7 +3220,7 @@ outlive that window (`api/rest/pipe_handler.go`; `internal/store/sqlite.go`).
 
 `GET /v1/dashboard/tasks?all=true&limit=N` is the local-human CEREBRUM Kanban feed. Ordinary signed Member/Manager agents receive `403` and use the scoped backlog instead; a current Root or eligible current Admin signature may use the CEREBRUM board only through localhost. A current local Admin that is also the exact assignee may separately use the ordinary task feed/status route, while Root never may. The board returns explicit `memory_type=task` records across `planned`, `in_progress`, `done`, and `dropped` on both SQLite and PostgreSQL; ordinary agent conversations/observations are not inferred as tasks. Historical task rows whose older writer did not persist `task_status` are returned with an empty status so CEREBRUM can ask the operator to classify each one—SAGE does not guess that unknown work is Planned or Done. New PostgreSQL inserts persist `TaskStatus`, matching SQLite. Each task also returns `task_status_updated_at`; CEREBRUM uses that lifecycle timestamp—not the task's original `created_at`—to keep Done/Dropped cards visible for seven days after their terminal transition. Manual Clear remains available before that window expires, while older cards can still be revealed with Show all (`web/handler.go:4097`, `web/static/js/app.js:3521`).
 
-The v12 preview adds `memory_status` to task rows. Both built-in stores can return non-deprecated records that are not committed. The explorer labels those rows separately and only offers ownership for committed records. The local board limit defaults to 100 and caps at 500; `total` counts returned rows, not all stored tasks. Search and filters operate within that window (`GetAllTasks`, `internal/store/sqlite.go:6016`; `GetAllTasks`, `internal/store/postgres.go:3070`; `web/static/js/task-board.js`).
+The v12 preview adds `memory_status` to task rows. Both built-in stores can return non-deprecated records that are not committed. The explorer labels those rows separately and only offers ownership for committed records. The local board limit defaults to 100 and caps at 500; `total` counts returned rows, not all stored tasks. Search and filters operate within that window (`GetAllTasks`, `internal/store/sqlite.go:6022`; `GetAllTasks`, `internal/store/postgres.go:3070`; `web/static/js/task-board.js`).
 
 **Dashboard operator authority and localhost boundary (v11.15.0+):** CEREBRUM
 is a same-machine human control plane, not a network administration service.
@@ -3418,7 +3418,7 @@ the result over the original agreement-bound return route
 | `source_chain_id` | string | for foreign work | Exact local reply-source chain returned as `reply_source_chain_id` by the pipe status preflight; prevents another node relabeling the signed result |
 | `claimant_session_id` | string | for foreign work; recommended for provider-addressed compatibility work | Opaque 1–128-byte session currently holding the claim. A provider-addressed row claimed by an older sessionless caller is fenced as `legacy`, and an omitted result session selects only that exact fence; it cannot bypass a named sibling session. |
 
-`result` is capped at 256 KiB (`MaxPipeContentBytes`, `store.go:864`); an over-cap submission is rejected **HTTP 413**, enforced both at the handler and at the `CompletePipeline` store chokepoint (`sqlite.go:7135`, mapping `ErrPipeResultTooLarge` at `:7138`).
+`result` is capped at 256 KiB (`MaxPipeContentBytes`, `store.go:864`); an over-cap submission is rejected **HTTP 413**, enforced both at the handler and at the `CompletePipeline` store chokepoint (`sqlite.go:7141`, mapping `ErrPipeResultTooLarge` at `:7144`).
 
 **Response** (HTTP 200):
 `{"status":"completed","journal_id":"<memory_id or empty>","journaled":true|false}`.
@@ -3718,7 +3718,7 @@ Status semantics:
   during embedding repair. The worker checks again after migration, including
   partial runs. A failed recount leaves the previous snapshot in place until
   the next successful check. Probing readiness does not rescan the store
-  (see `bindEmbeddingSpaceHealth` in `cmd/sage-gui/node.go:4070` and
+  (see `bindEmbeddingSpaceHealth` in `cmd/sage-gui/node.go:4074` and
   `embeddingRepairCounts` in `web/embeddings_handler.go:487`).
 - `ready` → **HTTP 200**: everything healthy. A hash (non-semantic) provider is
   `ready` — non-semantic is a capability, not a fault. An embedder not yet probed is
