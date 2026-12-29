@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -351,13 +352,32 @@ func selfHealKnownMCPConfigs(sageHome, execPath string) []error {
 		for _, linkPath := range []string{
 			filepath.Join(sageHome, "bin", "sage-gui"),
 			"/usr/local/bin/sage-gui",
+			"/opt/homebrew/bin/sage-gui",
 		} {
 			if symErr := refreshLegacyMacCLISymlink(linkPath, execPath); symErr != nil {
 				errs = append(errs, symErr)
 			}
 		}
+		errs = append(errs, selfHealLegacyMacClientPaths(home, execPath)...)
 	}
 	return errs
+}
+
+// legacyMacBundleExec returns the removed v11 Contents/MacOS/sage-gui path
+// paired with a v12 native-shell Contents/Resources/binaries/sage-gui path
+// when the legacy path no longer exists on disk.
+func legacyMacBundleExec(execPath string) (cleanExec, legacyTarget string, ok bool) {
+	const v12Suffix = ".app/Contents/Resources/binaries/sage-gui"
+	cleanExec = filepath.Clean(execPath)
+	if !strings.HasSuffix(cleanExec, v12Suffix) {
+		return "", "", false
+	}
+	appPrefix := strings.TrimSuffix(cleanExec, "/Contents/Resources/binaries/sage-gui")
+	legacyTarget = filepath.Join(appPrefix, "Contents", "MacOS", "sage-gui")
+	if _, statErr := os.Lstat(legacyTarget); !os.IsNotExist(statErr) {
+		return "", "", false
+	}
+	return cleanExec, legacyTarget, true
 }
 
 // refreshLegacyMacCLISymlink repoints a stale v11 CLI symlink
@@ -366,13 +386,10 @@ func selfHealKnownMCPConfigs(sageHome, execPath string) []error {
 // longer exists. Non-symlinks, symlinks pointing elsewhere, and unwritable
 // system directories are left untouched.
 func refreshLegacyMacCLISymlink(linkPath, execPath string) error {
-	const v12Suffix = ".app/Contents/Resources/binaries/sage-gui"
-	cleanExec := filepath.Clean(execPath)
-	if !strings.HasSuffix(cleanExec, v12Suffix) {
+	cleanExec, legacyTarget, ok := legacyMacBundleExec(execPath)
+	if !ok {
 		return nil
 	}
-	appPrefix := strings.TrimSuffix(cleanExec, "/Contents/Resources/binaries/sage-gui")
-	legacyTarget := filepath.Join(appPrefix, "Contents", "MacOS", "sage-gui")
 
 	fi, err := os.Lstat(linkPath)
 	if err != nil {
@@ -392,9 +409,6 @@ func refreshLegacyMacCLISymlink(linkPath, execPath string) error {
 		currentTarget = filepath.Join(filepath.Dir(linkPath), currentTarget)
 	}
 	if filepath.Clean(currentTarget) != legacyTarget {
-		return nil
-	}
-	if _, statErr := os.Lstat(legacyTarget); !os.IsNotExist(statErr) {
 		return nil
 	}
 
@@ -417,6 +431,274 @@ func refreshLegacyMacCLISymlink(linkPath, execPath string) error {
 		return fmt.Errorf("replace symlink %s: %w", linkPath, renameErr)
 	}
 	return nil
+}
+
+// selfHealLegacyMacClientPaths updates ~/.claude.json and known project-scoped
+// Claude Code / Codex configs and SAGE hook scripts when upgrading from v11
+// (`Contents/MacOS/sage-gui`) to the v12 native shell
+// (`Contents/Resources/binaries/sage-gui`). Only exact references to the
+// removed v11 bundle binary are rewritten; unrelated servers and custom paths
+// are never modified.
+func selfHealLegacyMacClientPaths(home, execPath string) []error {
+	cleanExec, legacyTarget, ok := legacyMacBundleExec(execPath)
+	if !ok {
+		return nil
+	}
+	var errs []error
+	projectSet := make(map[string]struct{})
+	addProject := func(raw string) {
+		clean := filepath.Clean(strings.TrimSpace(raw))
+		if clean == "" || !filepath.IsAbs(clean) || clean == "/" || sameFilesystemPath(clean, home) {
+			return
+		}
+		projectSet[clean] = struct{}{}
+	}
+
+	// 1. Heal ~/.claude.json (global mcpServers.sage + per-project entries)
+	// and collect registered Claude Code project roots.
+	claudeJSONPath := filepath.Join(home, ".claude.json")
+	if claudeData, readErr := readBoundedConfig(claudeJSONPath, 16<<20); readErr == nil {
+		var doc map[string]any
+		if jsonErr := json.Unmarshal(claudeData, &doc); jsonErr != nil {
+			errs = append(errs, fmt.Errorf("inspect %s: %w", claudeJSONPath, jsonErr))
+		} else {
+			if projects, okProj := doc["projects"].(map[string]any); okProj {
+				for projPath := range projects {
+					addProject(projPath)
+				}
+			}
+			if replaceSageMCPCommandInJSON(doc, legacyTarget, cleanExec) {
+				if out, marshalErr := json.MarshalIndent(doc, "", "  "); marshalErr != nil {
+					errs = append(errs, fmt.Errorf("encode %s: %w", claudeJSONPath, marshalErr))
+				} else if writeErr := safeWriteFilePreservingMode(claudeJSONPath, append(out, '\n'), 0o600); writeErr != nil {
+					errs = append(errs, fmt.Errorf("refresh %s: %w", claudeJSONPath, writeErr))
+				}
+			}
+		}
+	} else if !os.IsNotExist(readErr) {
+		errs = append(errs, fmt.Errorf("inspect %s: %w", claudeJSONPath, readErr))
+	}
+
+	// 2. Heal other global JSON MCP configs that v11 / AI clients may point at
+	// the removed Contents/MacOS/sage-gui path (without installing hooks in HOME).
+	for _, globalJSON := range []string{
+		filepath.Join(home, ".mcp.json"),
+		filepath.Join(home, ".gemini", "config", "mcp_config.json"),
+		filepath.Join(home, ".gemini", "antigravity", "mcp_config.json"),
+		filepath.Join(home, ".gemini", "settings.json"),
+	} {
+		if healErr := healLegacySageMCPJSONFile(globalJSON, legacyTarget, cleanExec, 1<<20); healErr != nil {
+			errs = append(errs, healErr)
+		}
+	}
+
+	// 3. Collect trusted Codex and Cursor project roots.
+	codexGlobalPath := filepath.Join(home, ".codex", "config.toml")
+	if codexData, readErr := readBoundedConfig(codexGlobalPath, 1<<20); readErr == nil {
+		for _, projPath := range extractCodexProjectPaths(string(codexData)) {
+			addProject(projPath)
+		}
+	}
+	cursorStoragePath := filepath.Join(home, "Library", "Application Support", "Cursor", "User", "globalStorage", "storage.json")
+	if cursorData, readErr := readBoundedConfig(cursorStoragePath, 8<<20); readErr == nil {
+		for _, projPath := range extractCursorProjectPaths(cursorData) {
+			addProject(projPath)
+		}
+	}
+
+	// 4. Refresh stale v11 paths inside each registered project directory.
+	knownHooks := []string{
+		"sage-session-start.sh",
+		"sage-session-end.sh",
+		"sage-user-prompt.sh",
+		"sage-stop.sh",
+		"sage-pre-compact.sh",
+	}
+	for projDir := range projectSet {
+		fi, statErr := os.Lstat(projDir)
+		if statErr != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		// Project .mcp.json and .cursor/mcp.json
+		for _, projJSON := range []string{
+			filepath.Join(projDir, ".mcp.json"),
+			filepath.Join(projDir, ".cursor", "mcp.json"),
+		} {
+			if healErr := healLegacySageMCPJSONFile(projJSON, legacyTarget, cleanExec, 1<<20); healErr != nil {
+				errs = append(errs, healErr)
+			}
+		}
+		// Project .codex/config.toml
+		projCodex := filepath.Join(projDir, ".codex", "config.toml")
+		if raw, readErr := readBoundedConfig(projCodex, 1<<20); readErr == nil {
+			if updated, changed := replaceCodexSageCommand(string(raw), legacyTarget, cleanExec); changed {
+				if writeErr := safeWriteFilePreservingMode(projCodex, []byte(updated), 0o600); writeErr != nil {
+					errs = append(errs, fmt.Errorf("refresh %s: %w", projCodex, writeErr))
+				}
+			}
+		}
+		// Project .claude/hooks/sage-*.sh and .codex/hooks/sage-*.sh
+		for _, hookDir := range []string{
+			filepath.Join(projDir, ".claude", "hooks"),
+			filepath.Join(projDir, ".codex", "hooks"),
+		} {
+			for _, hookName := range knownHooks {
+				hookPath := filepath.Join(hookDir, hookName)
+				raw, readErr := readBoundedConfig(hookPath, 64<<10)
+				if readErr != nil {
+					continue
+				}
+				oldSnippet := `SAGE_GUI_BIN="${SAGE_GUI_BIN:-` + legacyTarget + `}"`
+				newSnippet := `SAGE_GUI_BIN="${SAGE_GUI_BIN:-` + cleanExec + `}"`
+				text := string(raw)
+				if !strings.Contains(text, oldSnippet) {
+					continue
+				}
+				updated := strings.ReplaceAll(text, oldSnippet, newSnippet)
+				if writeErr := safeWriteFilePreservingMode(hookPath, []byte(updated), 0o755); writeErr != nil {
+					errs = append(errs, fmt.Errorf("refresh %s: %w", hookPath, writeErr))
+				}
+			}
+		}
+	}
+	return errs
+}
+
+func healLegacySageMCPJSONFile(path, legacyTarget, cleanExec string, limit int64) error {
+	raw, readErr := readBoundedConfig(path, limit)
+	if readErr != nil {
+		if os.IsNotExist(readErr) || os.IsPermission(readErr) {
+			return nil
+		}
+		return fmt.Errorf("inspect %s: %w", path, readErr)
+	}
+	if !strings.Contains(string(raw), legacyTarget) {
+		return nil
+	}
+	var doc map[string]any
+	if jsonErr := json.Unmarshal(raw, &doc); jsonErr != nil {
+		return fmt.Errorf("inspect %s: %w", path, jsonErr)
+	}
+	if !replaceSageMCPCommandInJSON(doc, legacyTarget, cleanExec) {
+		return nil
+	}
+	out, marshalErr := json.MarshalIndent(doc, "", "  ")
+	if marshalErr != nil {
+		return fmt.Errorf("encode %s: %w", path, marshalErr)
+	}
+	if writeErr := safeWriteFilePreservingMode(path, append(out, '\n'), 0o600); writeErr != nil {
+		return fmt.Errorf("refresh %s: %w", path, writeErr)
+	}
+	return nil
+}
+
+func extractCursorProjectPaths(raw []byte) []string {
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil {
+		return nil
+	}
+	var paths []string
+	var collect func(any)
+	collect = func(v any) {
+		switch typed := v.(type) {
+		case string:
+			if strings.HasPrefix(typed, "file://") {
+				if parsed, err := url.Parse(typed); err == nil && parsed.Path != "" {
+					paths = append(paths, parsed.Path)
+				}
+			}
+		case []any:
+			for _, item := range typed {
+				collect(item)
+			}
+		case map[string]any:
+			for k, item := range typed {
+				if k == "folderUri" || k == "folder" || k == "backupWorkspaces" || k == "folders" || k == "profileAssociations" || k == "workspaces" {
+					collect(item)
+				} else if strings.HasPrefix(k, "file://") {
+					collect(k)
+				}
+			}
+		}
+	}
+	collect(doc)
+	return paths
+}
+
+func replaceSageMCPCommandInJSON(doc map[string]any, legacyTarget, newExec string) bool {
+	changed := false
+	updateServers := func(container map[string]any) {
+		servers, ok := container["mcpServers"].(map[string]any)
+		if !ok {
+			return
+		}
+		sageSrv, ok := servers["sage"].(map[string]any)
+		if !ok {
+			return
+		}
+		if cmd, okCmd := sageSrv["command"].(string); okCmd && filepath.Clean(cmd) == legacyTarget {
+			sageSrv["command"] = newExec
+			changed = true
+		}
+	}
+	updateServers(doc)
+	if projects, ok := doc["projects"].(map[string]any); ok {
+		for _, rawProj := range projects {
+			if projMap, okMap := rawProj.(map[string]any); okMap {
+				updateServers(projMap)
+			}
+		}
+	}
+	return changed
+}
+
+func extractCodexProjectPaths(tomlText string) []string {
+	var paths []string
+	for _, line := range strings.Split(tomlText, "\n") {
+		parts, ok := tomlTableHeader(line)
+		if ok && len(parts) == 2 && parts[0] == "projects" && parts[1] != "" {
+			paths = append(paths, parts[1])
+		}
+	}
+	return paths
+}
+
+func replaceCodexSageCommand(tomlText, legacyTarget, newExec string) (string, bool) {
+	lines := strings.Split(tomlText, "\n")
+	inSageSection := false
+	changed := false
+	for i, line := range lines {
+		if parts, ok := tomlTableHeader(line); ok {
+			inSageSection = len(parts) == 2 && parts[0] == "mcp_servers" && parts[1] == "sage"
+			continue
+		}
+		if !inSageSection {
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "command") {
+			continue
+		}
+		if strings.Contains(line, `"`+legacyTarget+`"`) {
+			lines[i] = strings.Replace(line, `"`+legacyTarget+`"`, `"`+newExec+`"`, 1)
+			changed = true
+		} else if strings.Contains(line, `'`+legacyTarget+`'`) {
+			lines[i] = strings.Replace(line, `'`+legacyTarget+`'`, `'`+newExec+`'`, 1)
+			changed = true
+		}
+	}
+	return strings.Join(lines, "\n"), changed
+}
+
+func safeWriteFilePreservingMode(path string, data []byte, fallbackPerm os.FileMode) error {
+	perm := fallbackPerm
+	if fi, err := os.Lstat(path); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to write through a symlink: %s", path)
+		}
+		perm = fi.Mode().Perm()
+	}
+	return safeWriteFile(path, data, perm)
 }
 
 // sameFilesystemPath compares cleaned absolute paths and, when both sides

@@ -871,3 +871,43 @@ func TestDecodePendingUpdateRecordRejectsMalformedStructuredMarker(t *testing.T)
 	require.Empty(t, decodePendingUpdateRecord([]byte(`{"version":`)).Version)
 	require.Equal(t, pendingUpdateRecord{Version: "v11.16.4"}, decodePendingUpdateRecord([]byte("v11.16.4\n")))
 }
+
+func TestValidateMacOSMinimumSystemVersion(t *testing.T) {
+	require.NoError(t, validateMacOSMinimumSystemVersion("26.0", "26.0"))
+	require.NoError(t, validateMacOSMinimumSystemVersion("26.1.2", "26.0"))
+	require.NoError(t, validateMacOSMinimumSystemVersion("26", "26.0"))
+	require.NoError(t, validateMacOSMinimumSystemVersion("15.7.2", ""))
+	err := validateMacOSMinimumSystemVersion("15.7.2", "26.0")
+	require.ErrorContains(t, err, "requires macOS 26.0 or later")
+	require.ErrorContains(t, err, "running macOS 15.7.2")
+	err = validateMacOSMinimumSystemVersion("26.0", "26.1")
+	require.ErrorContains(t, err, "requires macOS 26.1 or later")
+}
+
+func TestReadMacOSBundleMinimumSystemVersion(t *testing.T) {
+	root := t.TempDir()
+	bundle := filepath.Join(root, "SAGE.app")
+	contentsDir := filepath.Join(bundle, "Contents")
+	require.NoError(t, os.MkdirAll(contentsDir, 0755))
+
+	// Absent Info.plist returns empty (no floor).
+	minVer, err := readMacOSBundleMinimumSystemVersion(context.Background(), bundle)
+	require.NoError(t, err)
+	require.Empty(t, minVer)
+
+	// XML Info.plist with LSMinimumSystemVersion.
+	plist := `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.sage.brain</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>26.0</string>
+</dict>
+</plist>`
+	require.NoError(t, os.WriteFile(filepath.Join(contentsDir, "Info.plist"), []byte(plist), 0644))
+	minVer, err = readMacOSBundleMinimumSystemVersion(context.Background(), bundle)
+	require.NoError(t, err)
+	require.Equal(t, "26.0", minVer)
+}

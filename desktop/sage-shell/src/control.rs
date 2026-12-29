@@ -81,7 +81,15 @@ impl std::fmt::Display for StatusError {
     }
 }
 
+#[allow(dead_code)]
 pub fn status(sage_home: &std::path::Path) -> Result<(Status, Option<u32>), StatusError> {
+    status_for_bundle(sage_home, false)
+}
+
+pub fn status_for_bundle(
+    sage_home: &std::path::Path,
+    require_exact_release: bool,
+) -> Result<(Status, Option<u32>), StatusError> {
     let request = br#"{"control_protocol":1,"shell_protocol":1,"operation":"status"}"#;
     let mut stream = connect(sage_home).map_err(StatusError::Unavailable)?;
     // The server closes this one-request socket as soon as it writes the
@@ -99,13 +107,20 @@ pub fn status(sage_home: &std::path::Path) -> Result<(Status, Option<u32>), Stat
             browser_origin: None,
             startup_proof: None,
         })?;
-    validate(&status)?;
+    validate_for_bundle(&status, require_exact_release)?;
     Ok((status, peer))
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn validate(status: &Status) -> Result<(), StatusError> {
+    validate_for_bundle(status, false)
+}
+
+fn validate_for_bundle(status: &Status, require_exact_release: bool) -> Result<(), StatusError> {
     let contract = validate_contract(status);
-    if contract.is_ok() && supported_daemon_version(&status.daemon_version) {
+    if contract.is_ok()
+        && supported_daemon_version_for_bundle(&status.daemon_version, require_exact_release)
+    {
         return Ok(());
     }
     Err(StatusError::Incompatible {
@@ -177,14 +192,24 @@ fn valid_generation(value: &str) -> bool {
             .is_some_and(|last| CANONICAL_LAST.contains(last))
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn supported_daemon_version(value: &str) -> bool {
+    supported_daemon_version_for_bundle(value, false)
+}
+
+fn supported_daemon_version_for_bundle(value: &str, require_exact_release: bool) -> bool {
     if cfg!(debug_assertions) && value == "dev" {
         return true;
     }
-    compatible_release(value, env!("CARGO_PKG_VERSION"))
+    compatible_release_for_bundle(value, env!("CARGO_PKG_VERSION"), require_exact_release)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn compatible_release(value: &str, shell: &str) -> bool {
+    compatible_release_for_bundle(value, shell, false)
+}
+
+fn compatible_release_for_bundle(value: &str, shell: &str, require_exact_release: bool) -> bool {
     let value = value.strip_prefix('v').unwrap_or(value);
     let (without_build, build) = value
         .split_once('+')
@@ -204,6 +229,9 @@ fn compatible_release(value: &str, shell: &str) -> bool {
     }
     let major = parts[0].parse::<u64>().ok();
     let minor = parts[1].parse::<u64>().ok();
+    if require_exact_release {
+        return major == Some(12) && minor == Some(0) && value == shell;
+    }
     // Keep v11 bridge compatibility, but only qualify exact v12.0 pairs.
     (major == Some(11) && matches!(minor, Some(10..=26)))
         || (major == Some(12) && minor == Some(0) && value == shell)
@@ -1097,6 +1125,39 @@ mod tests {
         assert!(!compatible_release("12.0.0-rc.2", shell));
         assert!(!compatible_release("12.1.0", "12.1.0"));
         assert!(!compatible_release("12.0.01", "12.0.01"));
+
+        // Production bundle (com.sage.brain) rejects running v11 daemons so an
+        // in-place v11 -> v12 upgrade surfaces #version-mismatch instead of
+        // silently attaching to a stale v11 daemon.
+        assert!(compatible_release_for_bundle("v12.0.0-rc.1", shell, true));
+        assert!(compatible_release_for_bundle("12.0.0", "12.0.0", true));
+        assert!(!compatible_release_for_bundle("11.26.10", shell, true));
+        assert!(!compatible_release_for_bundle("v11.26.9", shell, true));
+        assert!(!compatible_release_for_bundle("12.0.0-beta.6", shell, true));
+    }
+
+    #[test]
+    fn production_bundle_rejects_v11_daemon_with_version_mismatch() {
+        let status = Status {
+            control_protocol: 1,
+            daemon_version: "11.26.10".into(),
+            api_schema: 1,
+            min_shell_protocol: 1,
+            max_shell_protocol: 1,
+            instance_generation: "A".repeat(43),
+            state: DaemonState::Ready,
+            ui_origin: "http://127.0.0.1:8080".into(),
+            startup_proof: String::new(),
+        };
+        assert!(validate_for_bundle(&status, false).is_ok());
+        assert!(matches!(
+            validate_for_bundle(&status, true),
+            Err(StatusError::Incompatible {
+                version_mismatch: true,
+                browser_origin: Some(_),
+                ..
+            })
+        ));
     }
 
     #[test]

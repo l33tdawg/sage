@@ -38,6 +38,7 @@ impl Owner {
 #[derive(Default)]
 pub struct Supervisor {
     observed: bool,
+    incompatible_external: bool,
     owner: Option<Owner>,
     ready_since: Option<Instant>,
     retries: u32,
@@ -80,6 +81,9 @@ fn crashed(status: &ExitStatus) -> bool {
 
 impl Supervisor {
     pub fn incompatible(&mut self) {
+        if !self.observed && self.owner.is_none() {
+            self.incompatible_external = true;
+        }
         self.observed = true;
         self.detach_owner();
         self.ready_since = None;
@@ -104,6 +108,7 @@ impl Supervisor {
     pub fn track(&mut self, generation: String, child: Child) {
         let pid = child.id();
         self.observed = true;
+        self.incompatible_external = false;
         self.owner = Some(Owner {
             pid,
             generation,
@@ -197,6 +202,7 @@ impl Supervisor {
         now: Instant,
     ) {
         self.observed = true;
+        self.incompatible_external = false;
         self.retry_at = None;
         let mut detach = false;
         if let Some(owner) = &mut self.owner {
@@ -240,8 +246,9 @@ impl Supervisor {
 
     pub fn unavailable(&mut self, now: Instant) -> Action {
         self.ready_since = None;
-        if !self.observed {
+        if !self.observed || self.incompatible_external {
             self.observed = true;
+            self.incompatible_external = false;
             return Action::Launch;
         }
         if self.owner.is_some() {
@@ -346,6 +353,24 @@ mod tests {
             s.unavailable(now + Duration::from_secs(10)),
             Action::Offline
         );
+    }
+
+    #[test]
+    fn incompatible_external_daemon_exiting_launches_bundled_daemon_once() {
+        let now = Instant::now();
+        let mut s = Supervisor::default();
+        // Repeatedly observing an older v11 daemon on startup stays incompatible,
+        // and as soon as the user quits that older app the shell launches v12 once.
+        s.incompatible();
+        s.incompatible();
+        assert_eq!(s.unavailable(now), Action::Launch);
+        // Subsequent unavailable polls while the newly launched daemon starts
+        // must not trigger a second launch.
+        assert_eq!(s.unavailable(now), Action::Offline);
+        // If a second incompatible status appears after we already attempted launch,
+        // do not auto-launch again.
+        s.incompatible();
+        assert_eq!(s.unavailable(now), Action::Offline);
     }
 
     #[test]

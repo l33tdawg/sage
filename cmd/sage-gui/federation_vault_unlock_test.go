@@ -47,3 +47,37 @@ func TestChainFederationVaultUnlockRestoresSeedsBeforeAdmission(t *testing.T) {
 		"local-admission",
 	}, events)
 }
+
+func TestChainPostUnlockFederationGrantCleanupRunsAfterAdmissionOpens(t *testing.T) {
+	events := []string{}
+	startCount := 0
+	unlock := chainPostUnlockFederationGrantCleanup(
+		func(passphrase string) {
+			require.Equal(t, "pass", passphrase)
+			events = append(events, "local-admission-open")
+		},
+		func() error {
+			events = append(events, "reconcile-managed-grants")
+			return nil
+		},
+		func() {
+			startCount++
+			events = append(events, "start-reconciler")
+		},
+		func(err error) {
+			t.Fatalf("unexpected error: %v", err)
+		},
+	)
+
+	unlock("pass")
+	unlock("pass")
+
+	require.Equal(t, 1, startCount)
+	require.Equal(t, []string{
+		"local-admission-open",
+		"reconcile-managed-grants",
+		"start-reconciler",
+		"local-admission-open",
+		"reconcile-managed-grants",
+	}, events)
+}
