@@ -117,7 +117,7 @@ const html = window.html;
 // `go build` dev binary where main.version is "dev"). Keep in sync with the
 // release being built; stamped release builds override this via the live
 // /health read below.
-const SAGE_VERSION = 'v12.0.0-rc.5';
+const SAGE_VERSION = 'v12.0.0-rc.6';
 
 // Promise-based, themed replacement for the browser's blocking confirmation API.
 // Requests are immutable and serialized so independent actions cannot replace
@@ -961,11 +961,13 @@ function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onS
         const save = () => {
             if (!panel.isConnected) return;
             try {
+                const prev = JSON.parse(localStorage.getItem(storageKey) || 'null');
+                const isCollapsed = panel.classList.contains('collapsed');
                 localStorage.setItem(storageKey, JSON.stringify({
                     left: panel.offsetLeft,
                     top: panel.offsetTop,
-                    width: panel.offsetWidth,
-                    height: panel.offsetHeight,
+                    width: isCollapsed && Number.isFinite(prev?.width) ? prev.width : panel.offsetWidth,
+                    height: isCollapsed && Number.isFinite(prev?.height) ? prev.height : panel.offsetHeight,
                 }));
             } catch {}
         };
@@ -1110,22 +1112,35 @@ function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onS
                 setCollapsed(false);
             }
         }}>
-        <div class="brain-domain-head" data-domain-drag-handle>
-            <div>
-                <strong>Domain sources</strong>
-                <span>${inventory.localDomains.length} local · ${inventory.sharedDomains.length} shared</span>
-            </div>
-            <div class="brain-domain-head-actions">
-                ${!effectiveCollapsed && html`<button type="button" onClick=${toggleGuide}
-                    aria-expanded=${showGuide}>${showGuide ? 'Less' : 'How to read'}</button>`}
-                ${!docked && !effectiveCollapsed && html`<button type="button" class="brain-domain-reset" onClick=${resetLayout} title="Reset panel position and size">Reset</button>`}
-                <button type="button" onClick=${toggle}
-                    aria-expanded=${!effectiveCollapsed}
-                    aria-label=${effectiveCollapsed ? 'Show domain sources' : 'Hide domain sources'}>
-                    ${effectiveCollapsed ? 'Show' : 'Hide'}
+        ${effectiveCollapsed ? html`
+            <div class="brain-domain-head brain-domain-chip-head" data-domain-drag-handle>
+                <button type="button" class="brain-domain-chip-toggle" onClick=${toggle}
+                    aria-expanded="false" aria-label="Show domain sources">
+                    <span class="brain-domain-chip-count">${inventory.localDomains.length.toLocaleString()}</span>
+                    <span class="brain-domain-chip-label">${inventory.localDomains.length === 1 ? 'domain' : 'domains'}${inventory.sharedDomains.length > 0 ? ` · ${inventory.sharedDomains.length} shared` : ''}</span>
+                    <svg class="brain-domain-chip-chevron" width="10" height="10" viewBox="0 0 12 12" aria-hidden="true">
+                        <path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
                 </button>
             </div>
-        </div>
+        ` : html`
+            <div class="brain-domain-head" data-domain-drag-handle>
+                <div>
+                    <strong>Domain sources</strong>
+                    <span>${inventory.localDomains.length.toLocaleString()} local · ${inventory.sharedDomains.length} shared</span>
+                </div>
+                <div class="brain-domain-head-actions">
+                    <button type="button" onClick=${toggleGuide}
+                        aria-expanded=${showGuide}>${showGuide ? 'Less' : 'How to read'}</button>
+                    ${!docked && html`<button type="button" class="brain-domain-reset" onClick=${resetLayout} title="Reset panel position and size">Reset</button>`}
+                    <button type="button" onClick=${toggle}
+                        aria-expanded="true"
+                        aria-label="Hide domain sources">
+                        Hide
+                    </button>
+                </div>
+            </div>
+        `}
         ${showAutomaticRepairNotice && html`
             <div class="brain-projection-warning" role="alert">
                 <div class="brain-projection-warning-copy">
@@ -4084,7 +4099,19 @@ function SearchPage({ initial, back, forget, sse }) {
     // agentFilter; domXfer holds the two-step modal state (pick domain -> pick target).
     const [domXfer, setDomXfer] = useState(null); // { sourceAgentId, sourceName, domains: [], step: 'domains'|'target', selectedDomain }
     const [xferring, setXferring] = useState(false);
-    const [expandedId, setExpandedId] = useState(null); // which card is expanded inline
+    const [expandedId, setExpandedId] = useState(null); // which card is expanded / selected in inspector
+    const [isNarrowSplit, setIsNarrowSplit] = useState(() => matchMedia('(max-width: 899px)').matches);
+    useEffect(() => {
+        const mq = matchMedia('(max-width: 899px)');
+        const onChange = e => setIsNarrowSplit(e.matches);
+        setIsNarrowSplit(mq.matches);
+        if (mq.addEventListener) {
+            mq.addEventListener('change', onChange);
+            return () => mq.removeEventListener('change', onChange);
+        }
+        mq.addListener(onChange);
+        return () => mq.removeListener(onChange);
+    }, []);
     const [sharingReview, setSharingReview] = useState(null);
     const [datePreset, setDatePreset] = useState(''); // '' | '24h' | '7d' | '30d' | 'custom'
     const [customFrom, setCustomFrom] = useState(''); // YYYY-MM-DD
@@ -4560,10 +4587,47 @@ function SearchPage({ initial, back, forget, sse }) {
         } catch (e) { showToast('Transfer failed: ' + (e.message || e), 'error'); }
     }
 
+    const expandedMemory = expandedId ? results.find(m => m.memory_id === expandedId) || null : null;
+    const renderMemoryDetailBody = (m) => {
+        const mid = m.memory_id;
+        return html`
+            <div class="memory-card-detail" onClick=${e => e.stopPropagation()}>
+                ${m.status === 'challenged' ? html`
+                    <p>This memory is disputed. Review its sources before relying on it.</p>
+                    <p>Memory ID · <code style="overflow-wrap:anywhere;">${mid}</code></p>
+                    <${LibraryEvidence} sse=${sse} memory=${m} review=${setSharingReview} reviewing=${!!sharingReview} />
+                ` : html`
+                ${m.status === 'committed' && html`<${LibraryEvidence} sse=${sse} memory=${m} review=${setSharingReview} reviewing=${!!sharingReview} forget=${forget} reload=${reloadLibrary} />`}
+                <${MemoryDetail} inline=${true} governed=${!!forget} memory=${{
+                    id: m.memory_id,
+                    content: m.content,
+                    domain: m.domain_tag,
+                    confidence: m.confidence_score,
+                    status: m.status,
+                    memory_type: m.memory_type,
+                    created_at: m.created_at,
+                    agent: m.submitting_agent,
+                    agent_label: m.agent_label,
+                    agent_is_root: m.agent_is_root,
+                    corroboration_count: m.corroboration_count,
+                    content_hash: m.content_hash,
+                    committed_at: m.committed_at,
+                    provider: m.provider,
+                }}
+                    onClose=${() => setExpandedId(null)}
+                    onDelete=${() => { setExpandedId(null); loadMemories(query, agentFilter, domainFilter, tagFilter); }}
+                    onUpdate=${() => loadMemories(query, agentFilter, domainFilter, tagFilter)}
+                    onNavigate=${(p) => { window.location.hash = '#/' + p; }} />
+                `}
+            </div>
+        `;
+    };
+
     return html`
-        <div class="search-page">
+        <div class="search-page search-split">
             ${sharingReview && expandedId && html`<${ExplorerFederation} sse=${sse}
                 target=${sharingReview} close=${() => setSharingReview(null)} />`}
+            <div class="search-chrome">
             <div class="library-heading">
                 <h2>Memory library <${PageHelp} section="search" label="Search & Import guide" /></h2>
                 ${back && html`<button class="btn" onClick=${back}>Back to map</button>`}
@@ -4660,7 +4724,9 @@ function SearchPage({ initial, back, forget, sse }) {
                 ${agentFilter && agent && statusFilter !== 'challenged' && html`<button class="library-transfer"
                     title="Review whole domains where this agent filed memories" onClick=${() => loadSourceDomains(agentFilter)}>Transfer domain ownership</button>`}
             </div>
-            <div ref=${listRef} class="memory-list" role="region" aria-label="Library results" tabindex="-1">
+            </div>
+            <div class="search-split-body">
+            <div ref=${listRef} class="memory-list search-master-list" role="region" aria-label="Library results" tabindex="-1">
                 ${error && html`
                     <div style="background:var(--danger-tint);border:1px solid rgba(239,68,68,0.4);color:var(--danger);padding:12px 16px;border-radius:8px;margin-bottom:12px;display:flex;align-items:center;gap:12px;font-size:13px;">
                         <span role="alert" style="flex:1;">Couldn't load memories: ${error}</span>
@@ -4726,6 +4792,7 @@ function SearchPage({ initial, back, forget, sse }) {
                                 : (rawAuthor || 'Unknown author');
                     const showAuthorChip = !m.agent_label && Boolean(matchedAgent && matchedAgent.agent_id !== authorDisplay);
                     const domainDotColor = getDomainColor(m.domain_tag || 'general');
+                    const showInlineDetail = isOpen && isNarrowSplit;
                     return html`
                     <div key=${mid} class="memory-card ${isOpen ? 'expanded' : ''}" style=${isSel ? 'outline:2px solid var(--primary);outline-offset:-1px;' : ''} onClick=${() => setExpandedId(isOpen ? null : mid)}>
                         <div class="memory-card-header">
@@ -4734,9 +4801,9 @@ function SearchPage({ initial, back, forget, sse }) {
                                 <span class="domain-dot" aria-hidden="true" style=${`background:${domainDotColor};`}></span>
                                 ${m.domain_tag}
                             </span>
-                            <button type="button" class="btn library-inspect" aria-expanded=${isOpen} aria-label=${isOpen ? 'Collapse details' : 'Inspect details'} onClick=${e => { e.stopPropagation(); setExpandedId(isOpen ? null : mid); }}>${isOpen ? 'Collapse' : 'Inspect'}</button>
+                            <button type="button" class="btn library-inspect" data-memory-id=${mid} aria-expanded=${isOpen} aria-controls=${!isNarrowSplit ? 'search-inspector' : undefined} aria-label=${isOpen ? 'Collapse details' : 'Inspect details'} onClick=${e => { e.stopPropagation(); setExpandedId(isOpen ? null : mid); }}>${isOpen ? 'Collapse' : 'Inspect'}</button>
                         </div>
-                        <div class=${isOpen ? 'library-full' : 'memory-card-content'} onClick=${isOpen ? e => e.stopPropagation() : undefined}>${m.content || 'No content'}</div>
+                        <div class=${showInlineDetail ? 'library-full' : 'memory-card-content'} onClick=${showInlineDetail ? e => e.stopPropagation() : undefined}>${m.content || 'No content'}</div>
                         <div class="library-author">
                             <span title=${isRawHex ? rawAuthor : undefined}>Filed by ${authorDisplay}</span>
                             ${showAuthorChip && html`<code class="library-author-id" title=${rawAuthor}>${rawAuthor.slice(0, 8)}</code>`}
@@ -4749,37 +4816,7 @@ function SearchPage({ initial, back, forget, sse }) {
                             </span>
                             <span>${m.created_at ? timeAgo(m.created_at) : ''}</span>
                         </div>
-                        ${isOpen && html`
-                            <div class="memory-card-detail" onClick=${e => e.stopPropagation()}>
-                                ${m.status === 'challenged' ? html`
-                                    <p>This memory is disputed. Review its sources before relying on it.</p>
-                                    <p>Memory ID · <code style="overflow-wrap:anywhere;">${mid}</code></p>
-                                    <${LibraryEvidence} sse=${sse} memory=${m} review=${setSharingReview} reviewing=${!!sharingReview} />
-                                ` : html`
-                                ${m.status === 'committed' && html`<${LibraryEvidence} sse=${sse} memory=${m} review=${setSharingReview} reviewing=${!!sharingReview} forget=${forget} reload=${reloadLibrary} />`}
-                                <${MemoryDetail} inline=${true} governed=${!!forget} memory=${{
-                                    id: m.memory_id,
-                                    content: m.content,
-                                    domain: m.domain_tag,
-                                    confidence: m.confidence_score,
-                                    status: m.status,
-                                    memory_type: m.memory_type,
-                                    created_at: m.created_at,
-                                    agent: m.submitting_agent,
-                                    agent_label: m.agent_label,
-                                    agent_is_root: m.agent_is_root,
-                                    corroboration_count: m.corroboration_count,
-                                    content_hash: m.content_hash,
-                                    committed_at: m.committed_at,
-                                    provider: m.provider,
-                                }}
-                                    onClose=${() => setExpandedId(null)}
-                                    onDelete=${() => { setExpandedId(null); loadMemories(query, agentFilter, domainFilter, tagFilter); }}
-                                    onUpdate=${() => loadMemories(query, agentFilter, domainFilter, tagFilter)}
-                                    onNavigate=${(p) => { window.location.hash = '#/' + p; }} />
-                                `}
-                            </div>
-                        `}
+                        ${showInlineDetail && renderMemoryDetailBody(m)}
                     </div>
                 `; });
                 })()}
@@ -4804,6 +4841,41 @@ function SearchPage({ initial, back, forget, sse }) {
                         </button>
                     </div>
                 `}
+            </div>
+            ${!isNarrowSplit && html`
+                <aside id="search-inspector" class="search-inspector" aria-label="Memory details">
+                    ${expandedMemory ? html`
+                        <div class="search-inspector-head">
+                            <div class="search-inspector-meta">
+                                <span class="domain-badge">
+                                    <span class="domain-dot" aria-hidden="true" style=${`background:${getDomainColor(expandedMemory.domain_tag || 'general')};`}></span>
+                                    ${expandedMemory.domain_tag}
+                                </span>
+                                <span class="library-type-pill">${expandedMemory.memory_type}</span>
+                                <span class="library-status-pill status-${expandedMemory.status || 'committed'}">${expandedMemory.status}</span>
+                                ${expandedMemory.created_at && html`<span class="search-inspector-time">${timeAgo(expandedMemory.created_at)}</span>`}
+                            </div>
+                            <button type="button" class="btn search-inspector-close" aria-label="Close memory details" onClick=${() => {
+                                const closingId = expandedMemory.memory_id;
+                                setExpandedId(null);
+                                requestAnimationFrame(() => {
+                                    const btn = Array.from(listRef.current?.querySelectorAll('.library-inspect') || [])
+                                        .find(el => el.dataset.memoryId === closingId);
+                                    (btn || listRef.current)?.focus({ preventScroll: true });
+                                });
+                            }}>Close</button>
+                        </div>
+                        <div class="library-full search-inspector-content">${expandedMemory.content || 'No content'}</div>
+                        ${renderMemoryDetailBody(expandedMemory)}
+                    ` : html`
+                        <div class="search-inspector-empty">
+                            <div class="search-inspector-empty-icon" aria-hidden="true">${icons.search}</div>
+                            <h3>Select a memory</h3>
+                            <p>Choose any item on the left to inspect its full content, provenance, and tags.</p>
+                        </div>
+                    `}
+                </aside>
+            `}
             </div>
             ${domXfer && forget && html`<div class="memory-explorer mx-board-overlay">
                 <${TransferReview} domains=${domXfer.domains}
@@ -8725,7 +8797,7 @@ function TimelineBar({ selectedRanges, onSelectRange }) {
 // Chain Activity Log — collapsible real-time event stream
 // ============================================================================
 
-function ChainActivityLog({ sse }) {
+function ChainActivityLog({ sse, showActivity = true, children }) {
     const [open, setOpen] = useState(false);
     const [events, setEvents] = useState([]);
     const [requestedHeight, setLogHeight] = useState(200);
@@ -8737,12 +8809,13 @@ function ChainActivityLog({ sse }) {
     // Reserve room for the workspace above the bottom drawer, including at large
     // text sizes. offsetHeight and clientHeight share the unzoomed coordinate system.
     useLayoutEffect(() => {
-        if (!open) return;
+        if (!showActivity || !open) return;
         const bar = panel.current;
         const main = bar.parentElement;
         const chromeSelector = '.top-bar, .display-save-status, .release-update-banner, .health-bar';
         const measure = () => {
-            const controls = (bar.querySelector('.chain-activity-toggle')?.offsetHeight ?? 0)
+            const controls = (bar.querySelector('.status-bar-row')?.offsetHeight
+                ?? bar.querySelector('.chain-activity-toggle')?.offsetHeight ?? 0)
                 + (bar.querySelector('.chain-activity-resize-handle')?.offsetHeight ?? 0) + 1;
             let chrome = 0;
             for (const child of main.children) {
@@ -8756,16 +8829,18 @@ function ChainActivityLog({ sse }) {
         function observeHeader() {
             sizes.disconnect();
             sizes.observe(main);
+            const row = bar.querySelector('.status-bar-row');
+            if (row) sizes.observe(row);
             for (const child of main.children) {
                 if (child !== bar && child.matches(chromeSelector)) sizes.observe(child);
             }
             measure();
         }
-        const children = new MutationObserver(observeHeader);
-        children.observe(main, { childList: true });
+        const childrenObs = new MutationObserver(observeHeader);
+        childrenObs.observe(main, { childList: true });
         observeHeader();
-        return () => { sizes.disconnect(); children.disconnect(); };
-    }, [open]);
+        return () => { sizes.disconnect(); childrenObs.disconnect(); };
+    }, [showActivity, open]);
     const [expandedEvent, setExpandedEvent] = useState(null);
     const maxEvents = 200;
 
@@ -8870,23 +8945,30 @@ function ChainActivityLog({ sse }) {
         return (typeIcons[event?.type] || typeIcons.connection).label;
     }
 
+    const isOpen = showActivity && open;
+
     return html`
-        <div ref=${panel} class="chain-activity ${open ? 'open' : ''}">
-            <button tabIndex="0" class="chain-activity-toggle" onClick=${() => setOpen(!open)} aria-expanded=${open} title=${open ? 'Collapse Chain Activity' : 'Expand Chain Activity'}>
-                <svg width="12" height="12" viewBox="0 0 12 12" style="transform: rotate(${open ? '0' : '180'}deg); transition: transform 0.2s;">
-                    <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/>
-                </svg>
-                <span>Chain Activity</span>
-                ${events.length > 0 ? html`<span class="chain-activity-count">${events.length}</span>` : ''}
-                ${!open && events.length > 0 ? html`
-                    <span class="chain-activity-latest" style="color: ${(typeIcons[events[0]?.type] || typeIcons.connection).color}">
-                        ${eventLabel(events[0])}
-                        — ${formatTs(events[0]?.timestamp)}
-                    </span>
-                ` : ''}
-                <span class="chain-activity-expand-hint" aria-hidden="true">${open ? '↓ Collapse' : '↑ Expand'}</span>
-            </button>
-            ${open && html`
+        <div ref=${panel} class=${showActivity ? `chain-activity ${isOpen ? 'open' : ''}` : 'status-dock-only'}>
+            <div class="status-bar-row">
+                ${children}
+                ${showActivity && html`
+                    <button tabIndex="0" class="chain-activity-toggle" onClick=${() => setOpen(!open)} aria-expanded=${isOpen} title=${isOpen ? 'Collapse Chain Activity' : 'Expand Chain Activity'}>
+                        <svg width="11" height="11" viewBox="0 0 12 12" style="transform: rotate(${isOpen ? '0' : '180'}deg); transition: transform 0.2s;">
+                            <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                        </svg>
+                        <span>Chain Activity</span>
+                        ${events.length > 0 ? html`<span class="chain-activity-count">${events.length}</span>` : ''}
+                        ${!isOpen && events.length > 0 ? html`
+                            <span class="chain-activity-latest" style="color: ${(typeIcons[events[0]?.type] || typeIcons.connection).color}">
+                                ${eventLabel(events[0])}
+                                — ${formatTs(events[0]?.timestamp)}
+                            </span>
+                        ` : ''}
+                        <span class="chain-activity-expand-hint" aria-hidden="true">${isOpen ? '↓ Collapse' : '↑ Expand'}</span>
+                    </button>
+                `}
+            </div>
+            ${isOpen && html`
                 <div class="chain-activity-log" style="height: ${logHeight}px;">
                     ${events.length === 0 ? html`
                         <div class="chain-activity-empty">Waiting for chain events...</div>
@@ -9517,7 +9599,7 @@ function LoginScreen({ onSuccess, nextHint }) {
 
     if (showRecovery) {
         return html`
-            <main class="login-screen" aria-labelledby="recovery-title">
+            <main class="login-screen" data-tauri-drag-region aria-labelledby="recovery-title">
                 <div class="login-card">
                     <div class="login-icon">
                         <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="var(--accent, #a78bfa)" stroke-width="1.5">
@@ -9555,7 +9637,7 @@ function LoginScreen({ onSuccess, nextHint }) {
     }
 
     return html`
-        <main class="login-screen" aria-labelledby="login-title">
+        <main class="login-screen" data-tauri-drag-region aria-labelledby="login-title">
             <div class="login-card">
                 <div class="login-icon">
                     <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="var(--accent, #a78bfa)" stroke-width="1.5">
@@ -13363,198 +13445,596 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
         `;
     }
 
-    return html`
-        <div class="network-page fade-in ${accessMode ? 'access-mode' : ''}">
-            ${isRedeploying && html`<div class="redeploy-banner"><span class="deploy-spinner"></span> Network reconfiguration in progress...${redeployStatus.operation ? ` (${redeployStatus.operation.replace(/_/g, ' ')})` : ''}</div>`}
-            <div class="network-header">
-                ${accessMode
-                    ? html`<div><h2>Access Controls <${HelpTip} text="Review and change each local agent's domain permissions, clearance, and visibility. Access grants are enforced on-chain." /><${PageHelp} section="network" label="Access controls guide" /></h2><div class="network-header-sub">Select an agent to manage its access · ${agents.length} agent${agents.length !== 1 ? 's' : ''} on this node</div></div>`
-                    : html`<div><h2>Agents <${HelpTip} text="Manage the agents on your own SAGE node. New identities appear in the review queue before activation. Click an active agent to expand its details. (To connect your whole node to ANOTHER SAGE, use Federation.)" /><${PageHelp} section="network" label="Agents guide" /></h2><div class="network-header-sub">${visibleAgents.length === activeDirectoryAgents.length ? activeDirectoryAgents.length : `${visibleAgents.length} of ${activeDirectoryAgents.length}`} active agent${activeDirectoryAgents.length !== 1 ? 's' : ''} on this node</div></div>`}
+    const selectedAgent = expandedId ? agents.find(a => a.agent_id === expandedId && a.status !== 'removed') || null : null;
+    useEffect(() => {
+        if (!loading && expandedId && !selectedAgent) {
+            setExpandedId(null);
+            setEditing(false);
+        }
+    }, [loading, expandedId, selectedAgent]);
+    const selectedIsLastAdmin = selectedAgent
+        ? (selectedAgent.role === 'admin' && agents.filter(a => a.role === 'admin' && a.status !== 'removed').length <= 1)
+        : false;
+
+    const reviewQueueNode = html`
+        <${AppV23AccessControl} reviewQueueOnly=${true} navigateReview=${navigateReview} onDirectoryChanged=${loadAgents}
+            reviewEvents=${sse} onReviewQueueChanged=${setPendingReviewIDs} />
+    `;
+    const federatedDirNode = html`<${FederatedAgentDirectory} />`;
+
+    const renderSelectedAgentInspector = (agent) => html`
+        <div class="agents-detail-head">
+            <button type="button" class="btn agents-back-btn" disabled=${accessSaving} onClick=${() => {
+                if (accessSavingRef.current) {
+                    showToast('Wait for the on-chain access update to finish.', 'info');
+                    return;
+                }
+                const prevId = agent.agent_id;
+                setExpandedId(null);
+                setEditing(false);
+                requestAnimationFrame(() => {
+                    const row = Array.from(document.querySelectorAll('.agents-roster-rail .agent-card-row'))
+                        .find(el => el.dataset.agentId === prevId);
+                    row?.focus({ preventScroll: true });
+                });
+            }}>
+                ← Network & Governance${pendingReviewIDs.length > 0 ? ` (${pendingReviewIDs.length} pending)` : ''}
+            </button>
+            <div class="agents-detail-identity">
+                <span class="agent-avatar">${agent.avatar || '\u{1F916}'}</span>
+                <div class="agents-detail-title">
+                    <h3>${agentDisplayName(agent)}</h3>
+                    <span class="agents-detail-sub">
+                        <span class="agent-role-badge ${agent.role}">${agent.role}</span>
+                        <span class="agent-status-dot ${agent.status}"></span>
+                        <span>${agent.status}</span>
+                        ${agent.on_chain_height > 0 ? html`<span class="on-chain-badge">Block ${agent.on_chain_height}</span>` : ''}
+                    </span>
+                </div>
             </div>
-
-            <${AppV23AccessControl} reviewQueueOnly=${true} navigateReview=${navigateReview} onDirectoryChanged=${loadAgents}
-                reviewEvents=${sse} onReviewQueueChanged=${setPendingReviewIDs} />
-
-            <${FederatedAgentDirectory} />
-
-            <div class="agent-directory-toolbar" role="search" aria-label="Find and sort agents">
-                <label class="agent-directory-search">
-                    <span class="sr-only">Search agents by name or ID</span>
-                    <input type="search" value=${agentQuery} placeholder="Search agents by name or ID"
-                        onInput=${event => setAgentQuery(event.target.value)} />
-                </label>
-                <label class="agent-directory-sort">
-                    <span>Sort by</span>
-                    <select value=${agentSort} onChange=${event => setAgentSort(event.target.value)}>
-                        <option value="last_seen">Recently seen</option>
-                        <option value="last_committed">Recent committed memory</option>
-                        <option value="name">Name A–Z</option>
-                    </select>
-                </label>
-                <span class="agent-directory-count">${visibleAgents.length} shown</span>
-            </div>
-
-            ${accessMode && html`<${AppV23AccessControl} />`}
-
-            ${(memoryRepairPlan?.required || memoryRepairError) && html`
-                <section class="memory-repair-card ${memoryRepairError ? 'blocked' : ''}" aria-live="polite">
-                    <div class="memory-repair-copy">
-                        <div class="memory-repair-eyebrow">LOCAL RECOVERY · APP-v24</div>
-                        <h3>${memoryRepairError ? 'Memory access repair needs attention' : 'Historical memories need a safe access repair'}</h3>
-                        <p>${memoryRepairError
-                            ? memoryRepairError
-                            : `CEREBRUM verified ${memoryRepairPlan.entries} terminal memory commitment${memoryRepairPlan.entries === 1 ? '' : 's'} in the next bounded batch against this machine’s encrypted projection. Content and chain history stay unchanged.`}</p>
-                        ${memoryRepairPlan?.remaining && html`
-                            <div class="memory-repair-note">More verified batches remain. CEREBRUM will offer the next batch only after this one commits.</div>
-                        `}
-                    </div>
-                    ${memoryRepairPlan?.required && html`
-                        <button
-                            class="memory-repair-btn"
-                            onClick=${handleMemoryRepairProposal}
-                            disabled=${memoryRepairSubmitting || !!activeProposal}
-                        >
-                            ${memoryRepairSubmitting ? 'Creating proposal…' : activeProposal ? 'Finish active proposal first' : 'Prepare repair proposal'}
+        </div>
+        <div class="agent-expanded open">
+            <div class="agent-expanded-inner">
+                <div class="agent-tab-bar" role="tablist">
+                    <button class="agent-tab ${expandedTab === 'overview' ? 'active' : ''}" disabled=${accessSaving} onClick=${e => { e.stopPropagation(); setExpandedTab('overview'); setEditing(false); }}>Overview</button>
+                    <button class="agent-tab" disabled=${accessSaving} onClick=${e => {
+                        e.stopPropagation();
+                        window.location.hash = '/access';
+                    }}>Open Access Controls</button>
+                    ${recoveryAgentID === agent.agent_id && recoveryDomain && html`
+                        <button class="agent-tab ${expandedTab === 'recovery-domain-access' ? 'active' : ''}"
+                            disabled=${accessSaving}
+                            onClick=${e => { e.stopPropagation(); setExpandedTab('recovery-domain-access'); setEditing(false); }}>
+                            Exact domain authority
                         </button>
                     `}
-                </section>
-            `}
+                    <button class="agent-tab ${expandedTab === 'activity' ? 'active' : ''}" disabled=${accessSaving} onClick=${e => { e.stopPropagation(); setExpandedTab('activity'); setEditing(false); }}>Activity</button>
+                </div>
 
-			<div class="gov-section">
-                <div class="gov-section-header">
-                    <h3>Governance <${HelpTip} text="Validator governance allows network participants to propose and vote on changes to the validator set. Proposals require 2/3 quorum to pass." /></h3>
-                    ${!activeProposal && html`<button class="gov-new-btn" onClick=${() => setShowGovModal(true)}>+ New Proposal</button>`}
-				</div>
-
-                ${appUpgrade && html`
-                    <div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--surface);margin:10px 0 14px;">
-                        <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;">
-                            <div>
-                                <strong>App version app-v${appUpgrade.status?.current_app_version ?? '?'}</strong>
-                                <span style="color:var(--text-muted);font-size:11px;"> · binary executes up to app-v${appUpgrade.compiled_app_version} · auto-vote ceiling app-v${appUpgrade.auto_vote_ceiling}</span>
-                            </div>
-                            ${appUpgrade.proposable && html`
-                                <button class="gov-new-btn" disabled=${appUpgradeBusy} onClick=${handleAppUpgradePropose}>
-                                    ${appUpgradeBusy ? 'Proposing…' : `Propose app-v${appUpgrade.next_target_app_version}`}
-                                </button>
-                            `}
+                ${expandedTab === 'overview' && html`
+                    <div class="agent-overview-grid">
+                        <div class="agent-info-block">
+                            <span class="agent-info-label">Name</span>
+                            ${editing ? html`<input class="wizard-input" value=${editName} onInput=${e => setEditName(e.target.value)} onClick=${e => e.stopPropagation()} />`
+                                : html`<span class="agent-info-value">${agentDisplayName(agent)}</span>`}
                         </div>
-                        ${appUpgrade.status?.pending_plan && html`
-                            <div style="font-size:11px;color:var(--text-muted);margin-top:6px;">
-                                Pending plan: ${appUpgrade.status.pending_plan.name} · target app-v${appUpgrade.status.pending_plan.target_app_version} · activation height ${appUpgrade.status.pending_plan.activation_height}
-                            </div>
-                        `}
-                        ${appUpgrade.status?.active_proposal && html`
-                            <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">
-                                Active ballot: ${appUpgrade.status.active_proposal.proposal_id}${appUpgrade.status.active_proposal.target_app_version ? ` · target app-v${appUpgrade.status.active_proposal.target_app_version}` : ''}
-                            </div>
-                        `}
-                        ${appUpgrade.explicit_vote_required_now && html`
-                            <div style="font-size:11px;color:var(--warning);margin-top:6px;font-weight:600;">
-                                This target is above the auto-vote ceiling — every validator must vote explicitly on the ballot below before it can activate.
-                            </div>
-                        `}
-                        ${appUpgrade.dormant_below_ceiling_gap && !appUpgrade.explicit_vote_required_now && html`
-                            <div style="font-size:11px;color:var(--text-muted);margin-top:6px;">${appUpgrade.dormant_note}</div>
-                        `}
+                        ${agent.registered_name && agent.registered_name !== agentDisplayName(agent) ? html`<div class="agent-info-block">
+                            <span class="agent-info-label">Registered As</span>
+                            <span class="agent-info-value" style="color:var(--text-dim);font-style:italic;" title="Immutable on-chain identity from initial registration">${agent.registered_name}</span>
+                        </div>` : ''}
+                        <div class="agent-info-block">
+                            <span class="agent-info-label">Status</span>
+                            <span class="agent-info-value" style="display:flex;align-items:center;gap:6px;">
+                                <span class="agent-status-dot ${agent.status}"></span> ${agent.status}
+                            </span>
+                        </div>
+                        <div class="agent-info-block">
+                            <span class="agent-info-label">Memories</span>
+                            <span class="agent-info-value" style="color:var(--primary);font-weight:700;">${agent.memory_count || 0}</span>
+                        </div>
+                        <div class="agent-info-block">
+                            <span class="agent-info-label">Clearance</span>
+                            <span class="agent-info-value">${CLEARANCE_LABELS[agent.clearance]} (Level ${agent.clearance})</span>
+                        </div>
+                        <div class="agent-info-block">
+                            <span class="agent-info-label">First Seen</span>
+                            <span class="agent-info-value">${agent.first_seen ? timeAgo(agent.first_seen) : 'Never'}</span>
+                        </div>
+                        <div class="agent-info-block">
+                            <span class="agent-info-label">Last Seen</span>
+                            <span class="agent-info-value">${agent.last_seen ? timeAgo(agent.last_seen) : 'Never'}</span>
+                        </div>
+                        ${agent.provider ? html`<div class="agent-info-block">
+                            <span class="agent-info-label">Provider</span>
+                            <span class="agent-info-value">${agent.provider}</span>
+                        </div>` : ''}
+                        <div class="agent-info-block">
+                            <span class="agent-info-label">On-Chain</span>
+                            <span class="agent-info-value">${agent.on_chain_height > 0 ? html`<span class="on-chain-badge">Block ${agent.on_chain_height}</span>` : 'Not registered'}</span>
+                        </div>
+                        <div class="agent-info-block" style="grid-column:1/-1;">
+                            <span class="agent-info-label">Agent ID</span>
+                            <span class="agent-info-value mono">${agent.agent_id}</span>
+                        </div>
+                        ${agent.validator_pubkey ? html`<div class="agent-info-block" style="grid-column:1/-1;">
+                            <span class="agent-info-label">Validator Key</span>
+                            <span class="agent-info-value mono">${agent.validator_pubkey}</span>
+                        </div>` : ''}
+                        <div class="agent-info-block" style="grid-column:1/-1;">
+                            <span class="agent-info-label">Purpose</span>
+                            ${editing ? html`<textarea class="wizard-textarea" value=${editBio} onInput=${e => setEditBio(e.target.value)} onClick=${e => e.stopPropagation()} />`
+                                : html`<span class="agent-info-value" style="font-weight:400;color:var(--text-dim);">${agent.boot_bio || 'No purpose set'}</span>`}
+                        </div>
                     </div>
                 `}
 
-                ${govScopes.length > 0 && html`
-					<div style="display:grid;gap:8px;margin:10px 0 14px;">
-						${govScopes.map(scope => html`
-							<div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--surface);">
-								<div style="display:flex;justify-content:space-between;gap:12px;align-items:center;">
-									<div><strong>${scope.scope_id}</strong> <span style="color:var(--text-muted);font-size:11px;">rev ${scope.revision} · ${scope.state}</span></div>
-									${scope.drain?.pending_ballot_count > 0
-										? html`<span style="color:var(--warning);font-size:11px;font-weight:600;">Draining ${scope.drain.pending_ballot_count} ballot${scope.drain.pending_ballot_count === 1 ? '' : 's'}</span>`
-										: html`<span style="color:var(--text-muted);font-size:11px;">No pending ballots</span>`}
-								</div>
-								<div style="color:var(--text-muted);font-size:11px;margin-top:5px;">${(scope.domains || []).map(domain => domain.name).join(', ')} · ${(scope.drain?.blocking_validator_ids || []).length} validator removal blocker${(scope.drain?.blocking_validator_ids || []).length === 1 ? '' : 's'}</div>
-							</div>
-						`)}
-					</div>
-				`}
+                ${expandedTab === 'recovery-domain-access' && recoveryAgentID === agent.agent_id && recoveryDomain && html`
+                    <div>
+                        <div class="access-identity-note">
+                            Historical principal repair did not grant authority. These permissions apply only to signer <span class="mono">${agent.agent_id}</span>. The client must report this same Agent ID in <span class="mono">sage_status</span> or <span class="mono">sage_inception</span>; names are labels, not identity. The reviewed domain is <strong>${recoveryDomain}</strong>; changing a row affects access to every record in that domain, but never changes ownership or historical memory authorship.
+                        </div>
+                        <div class="access-section-title">Role <${HelpTip} text="Admins have full access to all domains and can manage the network. Members read and write only in the domains they hold an on-chain access grant for. Observers are read-only. Role is fixed when the agent is registered on-chain and cannot be changed here." /></div>
+                        <div class="role-selector" onClick=${e => e.stopPropagation()}>
+                            <div class="role-card selected ${agent.role}">
+                                <div class="role-card-name">${(ROLE_META[agent.role] || {}).name || agent.role || 'Member'}</div>
+                                <div class="role-card-desc">${(ROLE_META[agent.role] || {}).desc || ''}</div>
+                            </div>
+                        </div>
+                        <div style="color:var(--text-muted);font-size:12px;margin-top:6px;">
+                            Role is set at registration and cannot be changed here.
+                        </div>
 
-                ${activeProposal ? html`
-                    <div class="gov-proposal-card active">
-                        <div class="gov-proposal-header">
-                            <div class="gov-proposal-op">
-                                <span>${govOpIcon(activeProposal.operation)}</span>
-                                ${govOpLabel(activeProposal.operation)}: ${resolveAgentName(activeProposal.target_agent_id)}
+                        <div class="access-section-title">Agent Capabilities <${HelpTip} text="Consensus-enforced app-v22 policy. Read-all remains bounded by the clearance slider. Restriction bits cannot be removed by the agent itself. Federated inbox messaging remains enabled unless its separate kill switch is selected." /></div>
+                        <div style="display:grid;gap:8px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;" onClick=${e => e.stopPropagation()}>
+                            <label style="display:flex;gap:9px;align-items:flex-start;">
+                                <input type="checkbox" checked=${(editCapabilities & 15) === 15 && (editCapabilities & 16) === 0}
+                                    disabled=${accessSaving}
+                                    onChange=${e => { setEditCapabilities(e.target.checked ? 15 : 0); setAccessDirty(true); }} />
+                                <span><strong>Co-located companion / voice bridge</strong><br/><span style="color:var(--text-muted);font-size:12px;">Read every domain up to its clearance; never claim domains or write shared/foreign domains; keep local and federated agent inbox messaging enabled.</span></span>
+                            </label>
+                            <label style="display:flex;gap:9px;align-items:center;">
+                                <input type="checkbox" checked=${(editCapabilities & 1) !== 0}
+                                    disabled=${accessSaving}
+                                    onChange=${e => { setEditCapabilities(e.target.checked ? (editCapabilities | 1) : (editCapabilities & ~1)); setAccessDirty(true); }} />
+                                <span>Read all domains (classification still limited by clearance)</span>
+                            </label>
+                            <label style="display:flex;gap:9px;align-items:center;">
+                                <input type="checkbox" checked=${(editCapabilities & 2) !== 0}
+                                    disabled=${accessSaving}
+                                    onChange=${e => { setEditCapabilities(e.target.checked ? (editCapabilities | 2) : (editCapabilities & ~2)); setAccessDirty(true); }} />
+                                <span>Block writes to shared domains</span>
+                            </label>
+                            <label style="display:flex;gap:9px;align-items:center;">
+                                <input type="checkbox" checked=${(editCapabilities & 4) !== 0}
+                                    disabled=${accessSaving}
+                                    onChange=${e => { setEditCapabilities(e.target.checked ? (editCapabilities | 4) : (editCapabilities & ~4)); setAccessDirty(true); }} />
+                                <span>Block domain claims</span>
+                            </label>
+                            <label style="display:flex;gap:9px;align-items:center;">
+                                <input type="checkbox" checked=${(editCapabilities & 8) !== 0}
+                                    disabled=${accessSaving}
+                                    onChange=${e => { setEditCapabilities(e.target.checked ? (editCapabilities | 8) : (editCapabilities & ~8)); setAccessDirty(true); }} />
+                                <span>Block writes to domains owned by another agent</span>
+                            </label>
+                            <label style="display:flex;gap:9px;align-items:center;">
+                                <input type="checkbox" checked=${(editCapabilities & 16) !== 0}
+                                    disabled=${accessSaving}
+                                    onChange=${e => { setEditCapabilities(e.target.checked ? (editCapabilities | 16) : (editCapabilities & ~16)); setAccessDirty(true); }} />
+                                <span>Block federated agent inbox messages (local notes remain available)</span>
+                            </label>
+                            <div class="muted">Blocking messages does not hide this agent from connected SAGEs. To hide it, turn off Visible in a connection’s Agent discovery settings.</div>
+                        </div>
+
+                        <div class="access-section-title">Domain Access <${HelpTip} text="Control which knowledge domains this agent can read, write, or modify. Modify is level 3 and includes permission to challenge/deprecate or reinstate memories. The domain owner normally authorizes the change. For an agent installed on this computer, the genesis admin can explicitly override access without changing the original owner or memory authorship." /></div>
+                        <${DomainAccessMatrix}
+                            key=${recoveryDomain}
+                            domains=${[...new Set([...allDomains, recoveryDomain])]}
+                            domainAccess=${editDomainAccess}
+                            onChange=${(v) => { setEditDomainAccess(v); setAccessDirty(true); }}
+                            busy=${accessSaving}
+                            denySharedWrite=${(editCapabilities & 2) !== 0}
+                            initialFilter=${recoveryDomain}
+                        />
+                        ${accessFailures.length > 0 && html`
+                            <div style="margin-top:12px;padding:12px 14px;border:1px solid rgba(245,158,11,.35);border-radius:10px;background:rgba(245,158,11,.08);" onClick=${e => e.stopPropagation()}>
+                                <div style="font-weight:700;color:var(--text);margin-bottom:7px;">Some access changes need attention</div>
+                                ${accessFailures.map(f => {
+                                    const owner = agents.find(a => a.agent_id === f.owner_id);
+                                    const ownerName = owner ? agentDisplayName(owner) : 'Unknown agent';
+                                    const levelLabel = f.level === 3 ? 'Read + write + modify' : f.level === 2 ? 'Read + write' : f.level === 1 ? 'Read' : 'Remove access';
+                                    const reason = f.code === 'owner_key_unavailable' ? 'The owner key is not available here.'
+                                        : f.code === 'owner_access' ? 'This agent owns the domain; transfer ownership before removing its access.'
+                                        : f.code === 'override_not_active' ? 'Administrator override requires app-v18 activation.'
+                                        : f.code === 'owner_changed' ? 'Ownership changed after confirmation; review the current owner and try again.'
+                                        : f.code === 'admin_key_unavailable' ? 'The genesis admin key is unavailable on this node.'
+                                        : f.code === 'shared_modify_unsupported' ? 'Shared domains allow read/write, but Modify requires an owned domain and a real level-3 grant.'
+                                        : 'The network did not confirm this change. Try again or check Network health.';
+                                    return html`<div style="font-size:12px;color:var(--text-muted);margin:8px 0;padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,.06);">
+                                        <div><strong style="color:var(--text);">${f.domain}</strong> · ${levelLabel}</div>
+                                        ${f.owner_id && html`<div style="margin-top:3px;">
+                                            Original owner: ${ownerName} · <code title=${f.owner_id}>${f.owner_id.slice(0, 16)}…</code>
+                                            <button class="btn btn-sm" style="margin-left:6px;padding:2px 6px;" title="Copy full owner ID" onClick=${() => navigator.clipboard.writeText(f.owner_id)}>Copy ID</button>
+                                            ${f.owner_local ? ' · this computer' : ' · another node'}
+                                            ${f.owned_domain && f.owned_domain !== f.domain ? ` · inherited from ${f.owned_domain}` : ''}
+                                        </div>`}
+                                        <div style="margin-top:3px;">${reason}</div>
+                                    </div>`;
+                                })}
+                                ${accessFailures.some(f => f.override_ready) && html`
+                                    <button class="btn btn-primary" style="margin-top:10px;" onClick=${() => handleAdminAccessOverride(agent)}>
+                                        Admin override & assign
+                                    </button>
+                                `}
+                                ${accessFailures.some(f => f.override_available && !f.override_ready) && html`
+                                    <div style="font-size:12px;color:var(--text-muted);margin-top:8px;">Admin override requires app-v18 activation. Check Network health for the current upgrade status.</div>
+                                `}
+                                ${!accessFailures.some(f => f.override_available) && accessFailures.some(f => f.code === 'owner_key_unavailable') && html`
+                                    <div style="font-size:12px;color:var(--text-muted);margin-top:8px;">Admin override is available only when this agent's key is installed on this computer.</div>
+                                `}
                             </div>
-                            ${govStatusBadge('voting')}
-                        </div>
-                        <div class="gov-proposal-meta">
-                            Proposed by: ${resolveAgentName(activeProposal.proposer_id)}${activeProposal.created_height ? ` \u00b7 Block #${activeProposal.created_height}` : ''}
-                        </div>
-                        ${activeProposal.reason && html`
-                            <div class="gov-proposal-reason">"${activeProposal.reason}"</div>
                         `}
-                        <div class="gov-vote-tally">
-                            <span class="gov-vote-accept">Accept: ${activeProposal.accept_count || 0}</span>
-                            <span class="gov-vote-reject">Reject: ${activeProposal.reject_count || 0}</span>
-                            <span class="gov-vote-abstain">Abstain: ${activeProposal.abstain_count || 0}</span>
+
+                        <div class="access-section-title">Clearance Level <${HelpTip} text="5 tiers from Guest (0) to Top Secret (4). Determines the sensitivity of memories this agent can access." /></div>
+                        <div class="clearance-row" onClick=${e => e.stopPropagation()}>
+                            <input type="range" min="0" max="4" value=${editClearance}
+                                disabled=${accessSaving}
+                                onInput=${e => { setEditClearance(parseInt(e.target.value)); setAccessDirty(true); }} />
+                            <span class="clearance-label">${CLEARANCE_LABELS[editClearance]}</span>
                         </div>
-                        <div class="gov-quorum-row">
-                            <div class="gov-quorum-bar">
-                                <div class="gov-quorum-fill" style=${`width: ${Math.min(100, ((activeProposal.accept_power || 0) / Math.max(1, activeProposal.total_power || 1)) * 100)}%`}></div>
-                                <div class="gov-quorum-threshold" style="left: 66.7%;" title="2/3 quorum threshold"></div>
+
+                        <div class="access-section-title">Visible Agents <${HelpTip} text="Control which agents' memories this agent can see. Leave empty or set to '*' for full visibility (default). Enter a JSON array of agent IDs to restrict." /></div>
+                        <div onClick=${e => e.stopPropagation()}>
+                            <input class="wizard-input" style="font-family:var(--mono,monospace);font-size:13px;"
+                                placeholder='* (all agents visible)' value=${editVisibleAgents}
+                                disabled=${accessSaving}
+                                onInput=${e => { setEditVisibleAgents(e.target.value); setAccessDirty(true); }} />
+                            <div style="color:var(--text-muted);font-size:12px;margin-top:4px;">
+                                Use <code>*</code> or leave empty for full visibility. Use a JSON array like <code>["agentId1","agentId2"]</code> to restrict.
                             </div>
-                            <span class="gov-quorum-label">${activeProposal.accept_power || 0}/${activeProposal.total_power || '?'} power (need 2/3)</span>
                         </div>
-                        ${activeProposal.expiry_height && currentHeight > 0 ? html`
-                            <div class="gov-expiry">
-                                Expires in: ${Math.max(0, activeProposal.expiry_height - currentHeight)} blocks
-                                (~${Math.max(0, Math.round((activeProposal.expiry_height - currentHeight) * 3))}s)
-                            </div>
-                        ` : ''}
-                        <div class="gov-vote-actions">
-                            ${(myVotes[activeProposal.proposal_id] || activeProposal.my_vote) ? html`
-                                <div class="gov-voted-badge">
-                                    You voted: <strong>${myVotes[activeProposal.proposal_id] || activeProposal.my_vote}</strong>
-                                </div>
-                            ` : html`
-                                <button class="gov-vote-btn accept" onClick=${() => handleGovVote(activeProposal.proposal_id, 'accept')} disabled=${govVoting}>Accept</button>
-                                <button class="gov-vote-btn reject" onClick=${() => handleGovVote(activeProposal.proposal_id, 'reject')} disabled=${govVoting}>Reject</button>
-                                <button class="gov-vote-btn abstain" onClick=${() => handleGovVote(activeProposal.proposal_id, 'abstain')} disabled=${govVoting}>Abstain</button>
-                            `}
+
+                        <div class="access-save-bar" onClick=${e => e.stopPropagation()}>
+                            ${accessSaving
+                                ? html`<span class="access-saving" role="status" aria-live="polite">Applying access on-chain…</span>`
+                                : (accessFailures.length > 0
+                                    ? html`<span class="access-dirty">On-chain access needs attention</span>`
+                                    : (accessDirty ? html`<span class="access-dirty">Unsaved changes</span>` : ''))}
+                            ${accessSaved ? html`<span class="access-saved">Saved</span>` : ''}
+                            <button class="btn btn-primary" onClick=${() => handleAccessSave(agent.agent_id)}
+                                disabled=${!accessDirty || accessSaving} aria-busy=${accessSaving}>
+                                ${accessSaving ? 'Saving…' : 'Save'}
+                            </button>
                         </div>
-                    </div>
-                ` : html`
-                    <div class="gov-empty">
-                        <div class="gov-empty-icon">${'\u{1F5F3}\uFE0F'}</div>
-                        No active proposals
                     </div>
                 `}
 
-                ${pastProposals.length > 0 && html`
-                    <button class="gov-history-toggle ${govHistoryOpen ? 'open' : ''}" onClick=${() => setGovHistoryOpen(!govHistoryOpen)}>
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
-                        Past Proposals (${pastProposals.length})
-                    </button>
-                    ${govHistoryOpen && html`
-                        <div class="gov-history-list">
-                            ${pastProposals.map(p => html`
-                                <div class="gov-history-card" key=${p.proposal_id}>
-                                    <div class="gov-history-info">
-                                        <div class="gov-history-op">${govOpLabel(p.operation)}: ${resolveAgentName(p.target_agent_id)}</div>
-                                        <div class="gov-history-detail">
-                                            by ${resolveAgentName(p.proposer_id)}${p.created_height ? ` \u00b7 Block #${p.created_height}` : ''}
+                ${expandedTab === 'activity' && html`<${ActivityTab} agent=${agent} />`}
+
+                ${expandedTab === 'overview' && html`
+                    <div class="agent-action-bar" onClick=${e => e.stopPropagation()}>
+                        ${editing ? html`
+                            <button class="btn btn-primary" onClick=${() => handleOverviewSave(agent.agent_id)}>Save</button>
+                            <button class="btn" onClick=${() => setEditing(false)}>Cancel</button>
+                        ` : html`
+                            <button class="btn" onClick=${() => { window.location.hash = '/search?agent=' + encodeURIComponent(agent.agent_id); }} title="See this agent's memories in Search">View memories</button>
+                            <button class="btn" onClick=${() => setEditing(true)}>Edit</button>
+                            <button class="btn" onClick=${async () => {
+                                const ok = await downloadBundle(agent.agent_id);
+                                if (!ok) showToast('No bundle available for this agent. Bundles are only created when agents are added via the wizard.', 'warning');
+                            }}>Download Bundle</button>
+                            ${keyRotationSupported
+                                ? html`<button class="btn" onClick=${() => setShowRotateConfirm(agent)}>Rotate Key</button>`
+                                : html`<button class="btn" onClick=${() => setShowWizard(true)} title="App-v23 agent identities are replaced via re-enrollment; manage domain access in Access Controls.">Replace via Add Agent</button>`}
+                            ${selectedIsLastAdmin
+                                ? html`<button class="btn btn-danger btn-disabled" disabled=${true} title="Cannot remove the last admin — network needs at least one admin">Remove</button>`
+                                : html`<button class="btn btn-danger" onClick=${() => setShowRemoveConfirm(agent)}>Remove</button>`}
+                        `}
+                    </div>
+                `}
+            </div>
+        </div>
+    `;
+
+    return html`
+        <div class="network-page fade-in agents-split">
+            ${isRedeploying && html`<div class="redeploy-banner"><span class="deploy-spinner"></span> Network reconfiguration in progress...${redeployStatus.operation ? ` (${redeployStatus.operation.replace(/_/g, ' ')})` : ''}</div>`}
+            <div class="agents-split-layout">
+                <aside class="agents-roster-rail" aria-label="Local agents roster">
+                    <div class="agents-rail-head">
+                        <div class="agents-rail-title">
+                            <h2>Agents <${PageHelp} section="network" label="Agents guide" /></h2>
+                            <div class="network-header-sub">${visibleAgents.length === activeDirectoryAgents.length ? activeDirectoryAgents.length : `${visibleAgents.length} of ${activeDirectoryAgents.length}`} active agent${activeDirectoryAgents.length !== 1 ? 's' : ''}</div>
+                        </div>
+                        <button type="button" class="btn btn-primary agents-connect-btn" onClick=${() => setShowConnectTool(true)}>+ Connect client</button>
+                    </div>
+
+                    <div class="agent-directory-toolbar" role="search" aria-label="Find and sort agents">
+                        <label class="agent-directory-search">
+                            <span class="sr-only">Search agents by name or ID</span>
+                            <input type="search" value=${agentQuery} placeholder="Filter agents…"
+                                onInput=${event => setAgentQuery(event.target.value)} />
+                        </label>
+                        <label class="agent-directory-sort">
+                            <span class="sr-only">Sort by</span>
+                            <select aria-label="Sort agents" value=${agentSort} onChange=${event => setAgentSort(event.target.value)}>
+                                <option value="last_seen">Recent</option>
+                                <option value="last_committed">Memory</option>
+                                <option value="name">A–Z</option>
+                            </select>
+                        </label>
+                        <span class="agent-directory-count">${visibleAgents.length}</span>
+                    </div>
+
+                    <div class="agents-rail-scroll">
+                        ${groupModel.groups.length > 0 && html`
+                            <div class="agent-group-tip muted">
+                                Browser-only layout groups are retired. They grant nothing; review, import, or ignore them under Access Controls.
+                            </div>
+                        `}
+                        <div class="agent-list">
+                            ${(() => {
+                                // app-v23 groups are consensus Access Groups managed on the
+                                // Access Controls page. Historical localStorage groups stay
+                                // only as explicit migration drafts and never shape this list.
+                                const grouped = [];
+                                const ungrouped = visibleAgents;
+                                const renderAgentRow = (agent) => {
+                                    const isExpanded = expandedId === agent.agent_id;
+                                    return html`
+                                        <div key=${agent.agent_id} class="agent-group-item ${dropHint === 'agent:' + agent.agent_id ? 'drop-target' : ''} ${dragAgentId === agent.agent_id ? 'dragging' : ''}">
+                                            <div class="agent-card-row ${isExpanded ? 'expanded' : ''}"
+                                                data-agent-id=${agent.agent_id}
+                                                draggable=${false}
+                                                onClick=${() => toggleExpand(agent)} role="button"
+                                                aria-expanded=${isExpanded} tabIndex="0"
+                                                onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleExpand(agent); } }}>
+                                                <div class="agent-row-identity">
+                                                    <div class="agent-avatar">${agent.avatar || '\u{1F916}'}</div>
+                                                    <div class="agent-row-copy">
+                                                        <div class="agent-row-top">
+                                                            <span class="agent-name" title=${agent.registered_name && agent.registered_name !== agentDisplayName(agent)
+                                                                ? `Registered as ${agent.registered_name}` : agentDisplayName(agent)}>${agentDisplayName(agent)}</span>
+                                                            <span class="agent-role-badge ${agent.role}">${agent.role}</span>
+                                                        </div>
+                                                        <div class="agent-row-meta">
+                                                            <span class="agent-row-status"><span class="agent-status-dot ${agent.status}"></span>${agent.status}</span>
+                                                            <span class="agent-id-short" title=${agent.agent_id}>ID ${String(agent.agent_id || '').slice(0, 8)}</span>
+                                                            <span>${agent.memory_count || 0} mem</span>
+                                                            ${agent.last_seen ? html`<span title=${`Last seen ${new Date(agent.last_seen).toLocaleString()}`}>${timeAgo(agent.last_seen)}</span>` : ''}
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <svg class="agent-row-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 6 15 12 9 18"/></svg>
+                                            </div>
                                         </div>
-                                    </div>
-                                    <div class="gov-history-right">
-                                        <div class="gov-history-votes">
-                                            <span class="gov-vote-accept">${p.accept_count || 0}A</span>
-                                            <span class="gov-vote-reject">${p.reject_count || 0}R</span>
+                                    `;
+                                };
+                                return html`
+                                    ${grouped.length > 0 ? null : ''}
+                                    ${ungrouped.map(renderAgentRow)}
+                                    ${ungrouped.length === 0 && normalizedAgentQuery && html`
+                                        <div class="agent-directory-empty">No agents match “${agentQuery.trim()}”. Try a friendly name, registered name, or agent ID.</div>
+                                    `}
+                                `;
+                            })()}
+
+                            <button type="button" class="agent-card-add" onClick=${() => setShowWizard(true)}>
+                                <span class="agent-card-add-icon">+</span>
+                                <span class="agent-card-add-label">Add Agent</span>
+                            </button>
+                        </div>
+
+                        ${unregistered.length > 0 && html`
+                            <div class="unregistered-section">
+                                <h3 class="unregistered-heading">
+                                    <span>${unregisteredReassignSupported ? 'Leftover identities' : 'Historical authors (unregistered IDs)'}</span>
+                                    <span class="unregistered-count">${unregistered.length}</span>
+                                </h3>
+                                <p class="unregistered-hint">
+                                    ${unregisteredReassignSupported
+                                        ? html`Unregistered IDs that wrote memories. Hand their memories to a registered agent — nothing is deleted.`
+                                        : html`Immutable historical authors. Manage active access via domain ownership and Access Controls.`}
+                                </p>
+                                <div class="unregistered-list">
+                                    ${unregistered.map(u => html`
+                                        <div class="unregistered-card" key=${u.agent_id}>
+                                            <div class="unregistered-info">
+                                                <span class="mono" style="font-size:11.5px;color:var(--text-dim);" title=${u.agent_id}>${u.short_id}</span>
+                                                <span style="font-size:11px;color:var(--text-muted);">${u.memory_count} memor${u.memory_count === 1 ? 'y' : 'ies'}</span>
+                                            </div>
+                                            ${unregisteredReassignSupported
+                                                ? html`<button class="merge-btn" onClick=${() => setMergeTarget({ source: u.agent_id, sourceShort: u.short_id, memoryCount: u.memory_count })}>
+                                                    Give to an agent & remove →
+                                                </button>`
+                                                : html`<div class="unregistered-actions">
+                                                    <button class="btn btn-sm" onClick=${() => { window.location.hash = '/search?agent=' + encodeURIComponent(u.agent_id); }}>
+                                                        View memories
+                                                    </button>
+                                                    <button class="btn btn-sm" onClick=${() => { window.location.hash = '/access'; }}>
+                                                        Access Controls →
+                                                    </button>
+                                                </div>`}
                                         </div>
-                                        ${govStatusBadge(p.status)}
-                                    </div>
+                                    `)}
                                 </div>
-                            `)}
+                            </div>
+                        `}
+                    </div>
+
+                    <div class="agents-rail-footer">
+                        <button type="button" class="agents-footer-link" onClick=${() => setShowChatGPTWizard(true)}>ChatGPT Work tunnel…</button>
+                        <button type="button" class="agents-footer-link" onClick=${() => setShowCursorPanel(true)}>Cursor / Bearer token…</button>
+                    </div>
+                </aside>
+
+                <section class="agents-detail-pane" aria-label="Agent details and network governance">
+                    <div class="agents-review-host" hidden=${!!selectedAgent}>${reviewQueueNode}</div>
+                    ${selectedAgent ? renderSelectedAgentInspector(selectedAgent) : html`
+                        <div class="agents-overview-pane">
+                            ${federatedDirNode}
+
+                            ${(memoryRepairPlan?.required || memoryRepairError) && html`
+                                <section class="memory-repair-card ${memoryRepairError ? 'blocked' : ''}" aria-live="polite">
+                                    <div class="memory-repair-copy">
+                                        <div class="memory-repair-eyebrow">LOCAL RECOVERY · APP-v24</div>
+                                        <h3>${memoryRepairError ? 'Memory access repair needs attention' : 'Historical memories need a safe access repair'}</h3>
+                                        <p>${memoryRepairError
+                                            ? memoryRepairError
+                                            : `CEREBRUM verified ${memoryRepairPlan.entries} terminal memory commitment${memoryRepairPlan.entries === 1 ? '' : 's'} in the next bounded batch against this machine’s encrypted projection. Content and chain history stay unchanged.`}</p>
+                                        ${memoryRepairPlan?.remaining && html`
+                                            <div class="memory-repair-note">More verified batches remain. CEREBRUM will offer the next batch only after this one commits.</div>
+                                        `}
+                                    </div>
+                                    ${memoryRepairPlan?.required && html`
+                                        <button
+                                            class="memory-repair-btn"
+                                            onClick=${handleMemoryRepairProposal}
+                                            disabled=${memoryRepairSubmitting || !!activeProposal}
+                                        >
+                                            ${memoryRepairSubmitting ? 'Creating proposal…' : activeProposal ? 'Finish active proposal first' : 'Prepare repair proposal'}
+                                        </button>
+                                    `}
+                                </section>
+                            `}
+
+                            <div class="gov-section">
+                                <div class="gov-section-header">
+                                    <h3>Governance <${HelpTip} text="Validator governance allows network participants to propose and vote on changes to the validator set. Proposals require 2/3 quorum to pass." /></h3>
+                                    ${!activeProposal && html`<button class="gov-new-btn" onClick=${() => setShowGovModal(true)}>+ New Proposal</button>`}
+                                </div>
+
+                                ${appUpgrade && html`
+                                    <div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--surface);margin:10px 0 14px;">
+                                        <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;">
+                                            <div>
+                                                <strong>App version app-v${appUpgrade.status?.current_app_version ?? '?'}</strong>
+                                                <span style="color:var(--text-muted);font-size:11px;"> · binary executes up to app-v${appUpgrade.compiled_app_version} · auto-vote ceiling app-v${appUpgrade.auto_vote_ceiling}</span>
+                                            </div>
+                                            ${appUpgrade.proposable && html`
+                                                <button class="gov-new-btn" disabled=${appUpgradeBusy} onClick=${handleAppUpgradePropose}>
+                                                    ${appUpgradeBusy ? 'Proposing…' : `Propose app-v${appUpgrade.next_target_app_version}`}
+                                                </button>
+                                            `}
+                                        </div>
+                                        ${appUpgrade.status?.pending_plan && html`
+                                            <div style="font-size:11px;color:var(--text-muted);margin-top:6px;">
+                                                Pending plan: ${appUpgrade.status.pending_plan.name} · target app-v${appUpgrade.status.pending_plan.target_app_version} · activation height ${appUpgrade.status.pending_plan.activation_height}
+                                            </div>
+                                        `}
+                                        ${appUpgrade.status?.active_proposal && html`
+                                            <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">
+                                                Active ballot: ${appUpgrade.status.active_proposal.proposal_id}${appUpgrade.status.active_proposal.target_app_version ? ` · target app-v${appUpgrade.status.active_proposal.target_app_version}` : ''}
+                                            </div>
+                                        `}
+                                        ${appUpgrade.explicit_vote_required_now && html`
+                                            <div style="font-size:11px;color:var(--warning);margin-top:6px;font-weight:600;">
+                                                This target is above the auto-vote ceiling — every validator must vote explicitly on the ballot below before it can activate.
+                                            </div>
+                                        `}
+                                        ${appUpgrade.dormant_below_ceiling_gap && !appUpgrade.explicit_vote_required_now && html`
+                                            <div style="font-size:11px;color:var(--text-muted);margin-top:6px;">${appUpgrade.dormant_note}</div>
+                                        `}
+                                    </div>
+                                `}
+
+                                ${govScopes.length > 0 && html`
+                                    <div style="display:grid;gap:8px;margin:10px 0 14px;">
+                                        ${govScopes.map(scope => html`
+                                            <div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--surface);">
+                                                <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;">
+                                                    <div><strong>${scope.scope_id}</strong> <span style="color:var(--text-muted);font-size:11px;">rev ${scope.revision} · ${scope.state}</span></div>
+                                                    ${scope.drain?.pending_ballot_count > 0
+                                                        ? html`<span style="color:var(--warning);font-size:11px;font-weight:600;">Draining ${scope.drain.pending_ballot_count} ballot${scope.drain.pending_ballot_count === 1 ? '' : 's'}</span>`
+                                                        : html`<span style="color:var(--text-muted);font-size:11px;">No pending ballots</span>`}
+                                                </div>
+                                                <div style="color:var(--text-muted);font-size:11px;margin-top:5px;">${(scope.domains || []).map(domain => domain.name).join(', ')} · ${(scope.drain?.blocking_validator_ids || []).length} validator removal blocker${(scope.drain?.blocking_validator_ids || []).length === 1 ? '' : 's'}</div>
+                                            </div>
+                                        `)}
+                                    </div>
+                                `}
+
+                                ${activeProposal ? html`
+                                    <div class="gov-proposal-card active">
+                                        <div class="gov-proposal-header">
+                                            <div class="gov-proposal-op">
+                                                <span>${govOpIcon(activeProposal.operation)}</span>
+                                                ${govOpLabel(activeProposal.operation)}: ${resolveAgentName(activeProposal.target_agent_id)}
+                                            </div>
+                                            ${govStatusBadge('voting')}
+                                        </div>
+                                        <div class="gov-proposal-meta">
+                                            Proposed by: ${resolveAgentName(activeProposal.proposer_id)}${activeProposal.created_height ? ` \u00b7 Block #${activeProposal.created_height}` : ''}
+                                        </div>
+                                        ${activeProposal.reason && html`
+                                            <div class="gov-proposal-reason">"${activeProposal.reason}"</div>
+                                        `}
+                                        <div class="gov-vote-tally">
+                                            <span class="gov-vote-accept">Accept: ${activeProposal.accept_count || 0}</span>
+                                            <span class="gov-vote-reject">Reject: ${activeProposal.reject_count || 0}</span>
+                                            <span class="gov-vote-abstain">Abstain: ${activeProposal.abstain_count || 0}</span>
+                                        </div>
+                                        <div class="gov-quorum-row">
+                                            <div class="gov-quorum-bar">
+                                                <div class="gov-quorum-fill" style=${`width: ${Math.min(100, ((activeProposal.accept_power || 0) / Math.max(1, activeProposal.total_power || 1)) * 100)}%`}></div>
+                                                <div class="gov-quorum-threshold" style="left: 66.7%;" title="2/3 quorum threshold"></div>
+                                            </div>
+                                            <span class="gov-quorum-label">${activeProposal.accept_power || 0}/${activeProposal.total_power || '?'} power (need 2/3)</span>
+                                        </div>
+                                        ${activeProposal.expiry_height && currentHeight > 0 ? html`
+                                            <div class="gov-expiry">
+                                                Expires in: ${Math.max(0, activeProposal.expiry_height - currentHeight)} blocks
+                                                (~${Math.max(0, Math.round((activeProposal.expiry_height - currentHeight) * 3))}s)
+                                            </div>
+                                        ` : ''}
+                                        <div class="gov-vote-actions">
+                                            ${(myVotes[activeProposal.proposal_id] || activeProposal.my_vote) ? html`
+                                                <div class="gov-voted-badge">
+                                                    You voted: <strong>${myVotes[activeProposal.proposal_id] || activeProposal.my_vote}</strong>
+                                                </div>
+                                            ` : html`
+                                                <button class="gov-vote-btn accept" onClick=${() => handleGovVote(activeProposal.proposal_id, 'accept')} disabled=${govVoting}>Accept</button>
+                                                <button class="gov-vote-btn reject" onClick=${() => handleGovVote(activeProposal.proposal_id, 'reject')} disabled=${govVoting}>Reject</button>
+                                                <button class="gov-vote-btn abstain" onClick=${() => handleGovVote(activeProposal.proposal_id, 'abstain')} disabled=${govVoting}>Abstain</button>
+                                            `}
+                                        </div>
+                                    </div>
+                                ` : html`
+                                    <div class="gov-empty">
+                                        No active proposals
+                                    </div>
+                                `}
+
+                                ${pastProposals.length > 0 && html`
+                                    <button class="gov-history-toggle ${govHistoryOpen ? 'open' : ''}" onClick=${() => setGovHistoryOpen(!govHistoryOpen)}>
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                                        Past Proposals (${pastProposals.length})
+                                    </button>
+                                    ${govHistoryOpen && html`
+                                        <div class="gov-history-list">
+                                            ${pastProposals.map(p => html`
+                                                <div class="gov-history-card" key=${p.proposal_id}>
+                                                    <div class="gov-history-info">
+                                                        <div class="gov-history-op">${govOpLabel(p.operation)}: ${resolveAgentName(p.target_agent_id)}</div>
+                                                        <div class="gov-history-detail">
+                                                            by ${resolveAgentName(p.proposer_id)}${p.created_height ? ` \u00b7 Block #${p.created_height}` : ''}
+                                                        </div>
+                                                    </div>
+                                                    <div class="gov-history-right">
+                                                        <div class="gov-history-votes">
+                                                            <span class="gov-vote-accept">${p.accept_count || 0}A</span>
+                                                            <span class="gov-vote-reject">${p.reject_count || 0}R</span>
+                                                        </div>
+                                                        ${govStatusBadge(p.status)}
+                                                    </div>
+                                                </div>
+                                            `)}
+                                        </div>
+                                    `}
+                                `}
+                            </div>
                         </div>
                     `}
-                `}
+                </section>
             </div>
 
             ${showGovModal && html`
@@ -13662,412 +14142,6 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
                                 ${govSubmitting ? 'Submitting...' : 'Submit Proposal'}
                             </button>
                         </div>
-                    </div>
-                </div>
-            `}
-
-            <div class="ext-clients-section">
-                <div class="ext-clients-header">
-                    <h3>Connect an AI tool <${HelpTip} text="Wire an AI tool to your SAGE brain. Pick where the tool runs and which tool it is - SAGE writes the config for you. No terminal needed." /></h3>
-                </div>
-                <div class="ext-clients-grid">
-                    <div class="ext-client-card" role="button" tabIndex="0" style="grid-column:1 / -1;"
-                        onClick=${() => setShowConnectTool(true)}
-                        onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setShowConnectTool(true); } }}>
-                        <div class="ext-client-icon">🔌</div>
-                        <div class="ext-client-info">
-                            <div class="ext-client-title">Connect an AI tool</div>
-							<div class="ext-client-desc">ChatGPT desktop (Codex mode), Claude Code, Codex CLI, Cursor, Windsurf, or Claude Desktop - on this computer or another. We write the config for you.</div>
-                        </div>
-                        <div class="ext-client-cta">Get started →</div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="ext-clients-section">
-                <div class="ext-clients-header">
-					<h3>Connect ChatGPT Work <${HelpTip} text="Use this plugin/tunnel path for ChatGPT Work on the web or in the desktop app. Codex mode in the desktop app has a simpler local setup under Connect an AI tool." /></h3>
-                </div>
-                <div class="ext-clients-grid">
-                    <div class="ext-client-card" role="button" tabIndex="0"
-                        onClick=${() => setShowChatGPTWizard(true)}
-                        onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setShowChatGPTWizard(true); } }}>
-                        <div class="ext-client-icon">🤖</div>
-                        <div class="ext-client-info">
-							<div class="ext-client-title">Connect ChatGPT Work</div>
-							<div class="ext-client-desc">Uses an OpenAI plugin and Secure MCP Tunnel on the web or in the desktop app. Codex mode can connect locally.</div>
-                        </div>
-                        <div class="ext-client-cta">Setup wizard →</div>
-                    </div>
-                    <div class="ext-client-card" role="button" tabIndex="0"
-                        onClick=${() => setShowCursorPanel(true)}
-                        onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setShowCursorPanel(true); } }}>
-                        <div class="ext-client-icon">💻</div>
-                        <div class="ext-client-info">
-                            <div class="ext-client-title">Connect to Cursor / Cline / Claude Desktop</div>
-                            <div class="ext-client-desc">Bearer-only — no public DNS needed. The most local-first option. Just mint a token.</div>
-                        </div>
-                        <div class="ext-client-cta">Show me how →</div>
-                    </div>
-                </div>
-            </div>
-
-            ${groupModel.groups.length > 0 && html`
-                <div class="agent-group-tip muted">
-                    Browser-only layout groups are retired. They grant nothing; review, import, or ignore them under Access Controls.
-                </div>
-            `}
-            <div class="agent-list">
-                ${(() => {
-                    // app-v23 groups are consensus Access Groups managed on the
-                    // Access Controls page. Historical localStorage groups stay
-                    // only as explicit migration drafts and never shape this list.
-                    const grouped = [];
-                    const ungrouped = visibleAgents;
-                    const renderAgentRow = (agent) => {
-                    const isExpanded = expandedId === agent.agent_id;
-                    const isLastAdmin = agent.role === 'admin' && agents.filter(a => a.role === 'admin' && a.status !== 'removed').length <= 1;
-                    return html`
-                        <div key=${agent.agent_id} class="agent-group-item ${dropHint === 'agent:' + agent.agent_id ? 'drop-target' : ''} ${dragAgentId === agent.agent_id ? 'dragging' : ''}"
-                            >
-                            <div class="agent-card-row ${isExpanded ? 'expanded' : ''}"
-                                draggable=${false}
-                                onClick=${() => toggleExpand(agent)} role="button"
-                                aria-expanded=${isExpanded} tabIndex="0"
-                                onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleExpand(agent); } }}>
-                                <div class="agent-row-identity">
-                                    <div class="agent-avatar">${agent.avatar || '\u{1F916}'}</div>
-                                    <div>
-                                        <div class="agent-name" title=${agent.registered_name && agent.registered_name !== agentDisplayName(agent)
-                                            ? `Registered as ${agent.registered_name}` : agentDisplayName(agent)}>${agentDisplayName(agent)}</div>
-                                        <div class="agent-id-short" title=${agent.agent_id}>ID ${String(agent.agent_id || '').slice(0, 8)}</div>
-                                        <span class="agent-role-badge ${agent.role}">${agent.role}</span>
-                                    </div>
-                                </div>
-                                <div class="agent-row-meta">
-                                    <span style="display:flex;align-items:center;gap:6px;">
-                                        <span class="agent-status-dot ${agent.status}"></span>
-                                        ${agent.status}
-                                        <span class="help-tip-trigger" aria-hidden="true" title="Green = active, Yellow = pending setup, Red = offline, Gray = removed.">?</span>
-                                    </span>
-                                    ${agent.on_chain_height > 0 ? html`<span class="on-chain-badge" title="Registered on-chain at block ${agent.on_chain_height}">On-Chain</span>` : ''}
-                                    <span>${agent.memory_count || 0} memories</span>
-                                    <span>Clearance: ${CLEARANCE_LABELS[agent.clearance] || 'Internal'}</span>
-                                    ${agent.last_seen ? html`<span title=${`Last seen ${new Date(agent.last_seen).toLocaleString()}`}>Seen ${timeAgo(agent.last_seen)}</span>` : ''}
-                                    ${agent.last_committed_memory_at ? html`<span title=${`Last committed memory ${new Date(agent.last_committed_memory_at).toLocaleString()}`}>Memory ${timeAgo(agent.last_committed_memory_at)}</span>` : ''}
-                                </div>
-                                <svg class="agent-row-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
-                            </div>
-                            <div class="agent-expanded ${isExpanded ? 'open' : ''}">
-                                ${isExpanded && html`<div class="agent-expanded-inner">
-                                    <div class="agent-tab-bar" role="tablist">
-                                        <button class="agent-tab ${expandedTab === 'overview' ? 'active' : ''}" disabled=${accessSaving} onClick=${e => { e.stopPropagation(); setExpandedTab('overview'); setEditing(false); }}>Overview</button>
-                                        <button class="agent-tab" disabled=${accessSaving} onClick=${e => {
-                                            e.stopPropagation();
-                                            window.location.hash = '/access';
-                                        }}>Open Access Controls</button>
-                                        ${recoveryAgentID === agent.agent_id && recoveryDomain && html`
-                                            <button class="agent-tab ${expandedTab === 'recovery-domain-access' ? 'active' : ''}"
-                                                disabled=${accessSaving}
-                                                onClick=${e => { e.stopPropagation(); setExpandedTab('recovery-domain-access'); setEditing(false); }}>
-                                                Exact domain authority
-                                            </button>
-                                        `}
-                                        <button class="agent-tab ${expandedTab === 'activity' ? 'active' : ''}" disabled=${accessSaving} onClick=${e => { e.stopPropagation(); setExpandedTab('activity'); setEditing(false); }}>Activity</button>
-                                    </div>
-
-                                    ${expandedTab === 'overview' && html`
-                                        <div class="agent-overview-grid">
-                                            <div class="agent-info-block">
-                                                <span class="agent-info-label">Name</span>
-                                                ${editing ? html`<input class="wizard-input" value=${editName} onInput=${e => setEditName(e.target.value)} onClick=${e => e.stopPropagation()} />`
-                                                    : html`<span class="agent-info-value">${agentDisplayName(agent)}</span>`}
-                                            </div>
-                                            ${agent.registered_name && agent.registered_name !== agentDisplayName(agent) ? html`<div class="agent-info-block">
-                                                <span class="agent-info-label">Registered As</span>
-                                                <span class="agent-info-value" style="color:var(--text-dim);font-style:italic;" title="Immutable on-chain identity from initial registration">${agent.registered_name}</span>
-                                            </div>` : ''}
-                                            <div class="agent-info-block">
-                                                <span class="agent-info-label">Status</span>
-                                                <span class="agent-info-value" style="display:flex;align-items:center;gap:6px;">
-                                                    <span class="agent-status-dot ${agent.status}"></span> ${agent.status}
-                                                </span>
-                                            </div>
-                                            <div class="agent-info-block">
-                                                <span class="agent-info-label">Memories</span>
-                                                <span class="agent-info-value" style="color:var(--primary);font-weight:700;">${agent.memory_count || 0}</span>
-                                            </div>
-                                            <div class="agent-info-block">
-                                                <span class="agent-info-label">Clearance</span>
-                                                <span class="agent-info-value">${CLEARANCE_LABELS[agent.clearance]} (Level ${agent.clearance})</span>
-                                            </div>
-                                            <div class="agent-info-block">
-                                                <span class="agent-info-label">First Seen</span>
-                                                <span class="agent-info-value">${agent.first_seen ? timeAgo(agent.first_seen) : 'Never'}</span>
-                                            </div>
-                                            <div class="agent-info-block">
-                                                <span class="agent-info-label">Last Seen</span>
-                                                <span class="agent-info-value">${agent.last_seen ? timeAgo(agent.last_seen) : 'Never'}</span>
-                                            </div>
-                                            ${agent.provider ? html`<div class="agent-info-block">
-                                                <span class="agent-info-label">Provider</span>
-                                                <span class="agent-info-value">${agent.provider}</span>
-                                            </div>` : ''}
-                                            <div class="agent-info-block">
-                                                <span class="agent-info-label">On-Chain</span>
-                                                <span class="agent-info-value">${agent.on_chain_height > 0 ? html`<span class="on-chain-badge">Block ${agent.on_chain_height}</span>` : 'Not registered'}</span>
-                                            </div>
-                                            <div class="agent-info-block" style="grid-column:1/-1;">
-                                                <span class="agent-info-label">Agent ID</span>
-                                                <span class="agent-info-value mono">${agent.agent_id}</span>
-                                            </div>
-                                            ${agent.validator_pubkey ? html`<div class="agent-info-block" style="grid-column:1/-1;">
-                                                <span class="agent-info-label">Validator Key</span>
-                                                <span class="agent-info-value mono">${agent.validator_pubkey}</span>
-                                            </div>` : ''}
-                                            <div class="agent-info-block" style="grid-column:1/-1;">
-                                                <span class="agent-info-label">Purpose</span>
-                                                ${editing ? html`<textarea class="wizard-textarea" value=${editBio} onInput=${e => setEditBio(e.target.value)} onClick=${e => e.stopPropagation()} />`
-                                                    : html`<span class="agent-info-value" style="font-weight:400;color:var(--text-dim);">${agent.boot_bio || 'No purpose set'}</span>`}
-                                            </div>
-                                        </div>
-                                    `}
-
-                                    ${expandedTab === 'recovery-domain-access' && recoveryAgentID === agent.agent_id && recoveryDomain && html`
-                                        <div>
-                                            <div class="access-identity-note">
-                                                Historical principal repair did not grant authority. These permissions apply only to signer <span class="mono">${agent.agent_id}</span>. The client must report this same Agent ID in <span class="mono">sage_status</span> or <span class="mono">sage_inception</span>; names are labels, not identity. The reviewed domain is <strong>${recoveryDomain}</strong>; changing a row affects access to every record in that domain, but never changes ownership or historical memory authorship.
-                                            </div>
-                                            <div class="access-section-title">Role <${HelpTip} text="Admins have full access to all domains and can manage the network. Members read and write only in the domains they hold an on-chain access grant for. Observers are read-only. Role is fixed when the agent is registered on-chain and cannot be changed here." /></div>
-                                            <div class="role-selector" onClick=${e => e.stopPropagation()}>
-                                                <div class="role-card selected ${agent.role}">
-                                                    <div class="role-card-name">${(ROLE_META[agent.role] || {}).name || agent.role || 'Member'}</div>
-                                                    <div class="role-card-desc">${(ROLE_META[agent.role] || {}).desc || ''}</div>
-                                                </div>
-                                            </div>
-                                            <div style="color:var(--text-muted);font-size:12px;margin-top:6px;">
-                                                Role is set at registration and cannot be changed here.
-                                            </div>
-
-                                            <div class="access-section-title">Agent Capabilities <${HelpTip} text="Consensus-enforced app-v22 policy. Read-all remains bounded by the clearance slider. Restriction bits cannot be removed by the agent itself. Federated inbox messaging remains enabled unless its separate kill switch is selected." /></div>
-                                            <div style="display:grid;gap:8px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;" onClick=${e => e.stopPropagation()}>
-                                                <label style="display:flex;gap:9px;align-items:flex-start;">
-                                                    <input type="checkbox" checked=${(editCapabilities & 15) === 15 && (editCapabilities & 16) === 0}
-                                                        disabled=${accessSaving}
-                                                        onChange=${e => { setEditCapabilities(e.target.checked ? 15 : 0); setAccessDirty(true); }} />
-                                                    <span><strong>Co-located companion / voice bridge</strong><br/><span style="color:var(--text-muted);font-size:12px;">Read every domain up to its clearance; never claim domains or write shared/foreign domains; keep local and federated agent inbox messaging enabled.</span></span>
-                                                </label>
-                                                <label style="display:flex;gap:9px;align-items:center;">
-                                                    <input type="checkbox" checked=${(editCapabilities & 1) !== 0}
-                                                        disabled=${accessSaving}
-                                                        onChange=${e => { setEditCapabilities(e.target.checked ? (editCapabilities | 1) : (editCapabilities & ~1)); setAccessDirty(true); }} />
-                                                    <span>Read all domains (classification still limited by clearance)</span>
-                                                </label>
-                                                <label style="display:flex;gap:9px;align-items:center;">
-                                                    <input type="checkbox" checked=${(editCapabilities & 2) !== 0}
-                                                        disabled=${accessSaving}
-                                                        onChange=${e => { setEditCapabilities(e.target.checked ? (editCapabilities | 2) : (editCapabilities & ~2)); setAccessDirty(true); }} />
-                                                    <span>Block writes to shared domains</span>
-                                                </label>
-                                                <label style="display:flex;gap:9px;align-items:center;">
-                                                    <input type="checkbox" checked=${(editCapabilities & 4) !== 0}
-                                                        disabled=${accessSaving}
-                                                        onChange=${e => { setEditCapabilities(e.target.checked ? (editCapabilities | 4) : (editCapabilities & ~4)); setAccessDirty(true); }} />
-                                                    <span>Block domain claims</span>
-                                                </label>
-                                                <label style="display:flex;gap:9px;align-items:center;">
-                                                    <input type="checkbox" checked=${(editCapabilities & 8) !== 0}
-                                                        disabled=${accessSaving}
-                                                        onChange=${e => { setEditCapabilities(e.target.checked ? (editCapabilities | 8) : (editCapabilities & ~8)); setAccessDirty(true); }} />
-                                                    <span>Block writes to domains owned by another agent</span>
-                                                </label>
-                                                <label style="display:flex;gap:9px;align-items:center;">
-                                                    <input type="checkbox" checked=${(editCapabilities & 16) !== 0}
-                                                        disabled=${accessSaving}
-                                                        onChange=${e => { setEditCapabilities(e.target.checked ? (editCapabilities | 16) : (editCapabilities & ~16)); setAccessDirty(true); }} />
-                                                    <span>Block federated agent inbox messages (local notes remain available)</span>
-                                                </label>
-                                                <div class="muted">Blocking messages does not hide this agent from connected SAGEs. To hide it, turn off Visible in a connection’s Agent discovery settings.</div>
-                                            </div>
-
-                                            <div class="access-section-title">Domain Access <${HelpTip} text="Control which knowledge domains this agent can read, write, or modify. Modify is level 3 and includes permission to challenge/deprecate or reinstate memories. The domain owner normally authorizes the change. For an agent installed on this computer, the genesis admin can explicitly override access without changing the original owner or memory authorship." /></div>
-                                            <${DomainAccessMatrix}
-                                                key=${recoveryDomain}
-                                                domains=${[...new Set([...allDomains, recoveryDomain])]}
-                                                domainAccess=${editDomainAccess}
-                                                onChange=${(v) => { setEditDomainAccess(v); setAccessDirty(true); }}
-                                                busy=${accessSaving}
-                                                denySharedWrite=${(editCapabilities & 2) !== 0}
-                                                initialFilter=${recoveryDomain}
-                                            />
-                                            ${accessFailures.length > 0 && html`
-                                                <div style="margin-top:12px;padding:12px 14px;border:1px solid rgba(245,158,11,.35);border-radius:10px;background:rgba(245,158,11,.08);" onClick=${e => e.stopPropagation()}>
-                                                    <div style="font-weight:700;color:var(--text);margin-bottom:7px;">Some access changes need attention</div>
-                                                    ${accessFailures.map(f => {
-                                                        const owner = agents.find(a => a.agent_id === f.owner_id);
-                                                        const ownerName = owner ? agentDisplayName(owner) : 'Unknown agent';
-                                                        const levelLabel = f.level === 3 ? 'Read + write + modify' : f.level === 2 ? 'Read + write' : f.level === 1 ? 'Read' : 'Remove access';
-                                                        const reason = f.code === 'owner_key_unavailable' ? 'The owner key is not available here.'
-                                                            : f.code === 'owner_access' ? 'This agent owns the domain; transfer ownership before removing its access.'
-                                                            : f.code === 'override_not_active' ? 'Administrator override requires app-v18 activation.'
-                                                            : f.code === 'owner_changed' ? 'Ownership changed after confirmation; review the current owner and try again.'
-                                                            : f.code === 'admin_key_unavailable' ? 'The genesis admin key is unavailable on this node.'
-                                                            : f.code === 'shared_modify_unsupported' ? 'Shared domains allow read/write, but Modify requires an owned domain and a real level-3 grant.'
-                                                            : 'The network did not confirm this change. Try again or check Network health.';
-                                                        return html`<div style="font-size:12px;color:var(--text-muted);margin:8px 0;padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,.06);">
-                                                            <div><strong style="color:var(--text);">${f.domain}</strong> · ${levelLabel}</div>
-                                                            ${f.owner_id && html`<div style="margin-top:3px;">
-                                                                Original owner: ${ownerName} · <code title=${f.owner_id}>${f.owner_id.slice(0, 16)}…</code>
-                                                                <button class="btn btn-sm" style="margin-left:6px;padding:2px 6px;" title="Copy full owner ID" onClick=${() => navigator.clipboard.writeText(f.owner_id)}>Copy ID</button>
-                                                                ${f.owner_local ? ' · this computer' : ' · another node'}
-                                                                ${f.owned_domain && f.owned_domain !== f.domain ? ` · inherited from ${f.owned_domain}` : ''}
-                                                            </div>`}
-                                                            <div style="margin-top:3px;">${reason}</div>
-                                                        </div>`;
-                                                    })}
-                                                    ${accessFailures.some(f => f.override_ready) && html`
-                                                        <button class="btn btn-primary" style="margin-top:10px;" onClick=${() => handleAdminAccessOverride(agent)}>
-                                                            Admin override & assign
-                                                        </button>
-                                                    `}
-                                                    ${accessFailures.some(f => f.override_available && !f.override_ready) && html`
-                                                        <div style="font-size:12px;color:var(--text-muted);margin-top:8px;">Admin override requires app-v18 activation. Check Network health for the current upgrade status.</div>
-                                                    `}
-                                                    ${!accessFailures.some(f => f.override_available) && accessFailures.some(f => f.code === 'owner_key_unavailable') && html`
-                                                        <div style="font-size:12px;color:var(--text-muted);margin-top:8px;">Admin override is available only when this agent's key is installed on this computer.</div>
-                                                    `}
-                                                </div>
-                                            `}
-
-                                            <div class="access-section-title">Clearance Level <${HelpTip} text="5 tiers from Guest (0) to Top Secret (4). Determines the sensitivity of memories this agent can access." /></div>
-                                            <div class="clearance-row" onClick=${e => e.stopPropagation()}>
-                                                <input type="range" min="0" max="4" value=${editClearance}
-                                                    disabled=${accessSaving}
-                                                    onInput=${e => { setEditClearance(parseInt(e.target.value)); setAccessDirty(true); }} />
-                                                <span class="clearance-label">${CLEARANCE_LABELS[editClearance]}</span>
-                                            </div>
-
-                                            <div class="access-section-title">Visible Agents <${HelpTip} text="Control which agents' memories this agent can see. Leave empty or set to '*' for full visibility (default). Enter a JSON array of agent IDs to restrict." /></div>
-                                            <div onClick=${e => e.stopPropagation()}>
-                                                <input class="wizard-input" style="font-family:var(--mono,monospace);font-size:13px;"
-                                                    placeholder='* (all agents visible)' value=${editVisibleAgents}
-                                                    disabled=${accessSaving}
-                                                    onInput=${e => { setEditVisibleAgents(e.target.value); setAccessDirty(true); }} />
-                                                <div style="color:var(--text-muted);font-size:12px;margin-top:4px;">
-                                                    Use <code>*</code> or leave empty for full visibility. Use a JSON array like <code>["agentId1","agentId2"]</code> to restrict.
-                                                </div>
-                                            </div>
-
-                                            <div class="access-save-bar" onClick=${e => e.stopPropagation()}>
-                                                ${accessSaving
-                                                    ? html`<span class="access-saving" role="status" aria-live="polite">Applying access on-chain…</span>`
-                                                    : (accessFailures.length > 0
-                                                        ? html`<span class="access-dirty">On-chain access needs attention</span>`
-                                                        : (accessDirty ? html`<span class="access-dirty">Unsaved changes</span>` : ''))}
-                                                ${accessSaved ? html`<span class="access-saved">Saved</span>` : ''}
-                                                <button class="btn btn-primary" onClick=${() => handleAccessSave(agent.agent_id)}
-                                                    disabled=${!accessDirty || accessSaving} aria-busy=${accessSaving}>
-                                                    ${accessSaving ? 'Saving…' : 'Save'}
-                                                </button>
-                                            </div>
-                                        </div>
-                                    `}
-
-                                    ${expandedTab === 'activity' && html`<${ActivityTab} agent=${agent} />`}
-
-                                    ${expandedTab === 'overview' && html`
-                                        <div class="agent-action-bar" onClick=${e => e.stopPropagation()}>
-                                            ${editing ? html`
-                                                <button class="btn btn-primary" onClick=${() => handleOverviewSave(agent.agent_id)}>Save</button>
-                                                <button class="btn" onClick=${() => setEditing(false)}>Cancel</button>
-                                            ` : html`
-                                                <button class="btn" onClick=${() => { window.location.hash = '/search?agent=' + encodeURIComponent(agent.agent_id); }} title="See this agent's memories in Search">View memories</button>
-                                                <button class="btn" onClick=${() => setEditing(true)}>Edit</button>
-                                                <button class="btn" onClick=${async () => {
-                                                    const ok = await downloadBundle(agent.agent_id);
-                                                    if (!ok) showToast('No bundle available for this agent. Bundles are only created when agents are added via the wizard.', 'warning');
-                                                }}>Download Bundle</button>
-                                                ${keyRotationSupported
-                                                    ? html`<button class="btn" onClick=${() => setShowRotateConfirm(agent)}>Rotate Key</button>`
-                                                    : html`<button class="btn" onClick=${() => setShowWizard(true)} title="App-v23 agent identities are replaced via re-enrollment; manage domain access in Access Controls.">Replace via Add Agent</button>`}
-                                                ${isLastAdmin
-                                                    ? html`<button class="btn btn-danger btn-disabled" disabled=${true} title="Cannot remove the last admin — network needs at least one admin">Remove</button>`
-                                                    : html`<button class="btn btn-danger" onClick=${() => setShowRemoveConfirm(agent)}>Remove</button>`}
-                                            `}
-                                        </div>
-                                    `}
-                                </div>`}
-                            </div>
-                        </div>
-                    `;
-                    };
-                    return html`
-                        ${grouped.map(({ group, members }) => html`
-                            <div class="agent-group ${dropHint === 'group:' + group.id ? 'drop-target' : ''}" key=${group.id}
-                                onDragOver=${e => { if (dragAgentId) { e.preventDefault(); setDropHint('group:' + group.id); } }}
-                                onDragLeave=${() => setDropHint(h => h === 'group:' + group.id ? null : h)}
-                                onDrop=${e => { e.preventDefault(); if (dragAgentId) joinGroup(dragAgentId, group.id); setDropHint(null); }}>
-                                <div class="agent-group-head">
-                                    <button class="agent-group-collapse" onClick=${() => toggleGroupCollapse(group.id)} title=${group.collapsed ? 'Expand' : 'Collapse'}>${group.collapsed ? '▸' : '▾'}</button>
-                                    <input class="agent-group-name" value=${group.name} onInput=${e => renameGroup(group.id, e.target.value)} spellcheck="false" aria-label="Group name" />
-                                    <span class="agent-group-count">${members.length}</span>
-                                    <button class="agent-group-dissolve" onClick=${() => dissolveGroup(group.id)} title="Ungroup — keeps every agent, just removes the grouping">Ungroup</button>
-                                </div>
-                                ${!group.collapsed && members.map(renderAgentRow)}
-                            </div>
-                        `)}
-                        ${dragAgentId && groupOfAgent(groupModel, dragAgentId) ? html`
-                            <div class="agent-ungroup-zone ${dropHint === 'ungrouped' ? 'drop-target' : ''}"
-                                onDragOver=${e => { e.preventDefault(); setDropHint('ungrouped'); }}
-                                onDragLeave=${() => setDropHint(h => h === 'ungrouped' ? null : h)}
-                                onDrop=${e => { e.preventDefault(); ungroupAgent(dragAgentId); setDropHint(null); }}>
-                                Drop here to remove from its group
-                            </div>
-                        ` : ''}
-                        ${ungrouped.map(renderAgentRow)}
-                        ${ungrouped.length === 0 && normalizedAgentQuery && html`
-                            <div class="agent-directory-empty">No agents match “${agentQuery.trim()}”. Try a friendly name, registered name, or agent ID.</div>
-                        `}
-                    `;
-                })()}
-
-                <div class="agent-card-add" onClick=${() => setShowWizard(true)}>
-                    <div class="agent-card-add-icon">+</div>
-                    <div class="agent-card-add-label">Add Agent</div>
-                </div>
-            </div>
-
-            ${unregistered.length > 0 && html`
-                <div class="unregistered-section">
-                    <h3 style="color:var(--text-muted);font-size:14px;font-weight:500;margin-bottom:6px;display:flex;align-items:center;gap:8px;">
-                        <span style="color:var(--warning, #f5a623);">?</span> ${unregisteredReassignSupported ? 'Leftover identities' : 'Historical authors (unregistered IDs)'}
-                    </h3>
-                    <p style="color:var(--text-dim);font-size:12px;margin:0 0 12px;max-width:760px;line-height:1.5;">
-                        ${unregisteredReassignSupported
-                            ? html`These IDs wrote memories but were never registered as agents — usually old or per-project keys (e.g. a Claude Code session in another folder). They're harmless. To tidy up, hand their memories to one of your registered agents as the new owner. <strong style="color:var(--text-muted);">Nothing is deleted</strong> — the memories move over and the leftover ID disappears from this list.`
-                            : html`These IDs authored memories before registration or from older/per-project keys. <strong style="color:var(--text-muted);">Historical memory authorship is immutable</strong> on this chain — records stay attributed to their original signer, while access for active agents is managed through domain ownership and Access Controls.`}
-                    </p>
-                    <div class="unregistered-list">
-                        ${unregistered.map(u => html`
-                            <div class="unregistered-card" key=${u.agent_id}>
-                                <div class="unregistered-info">
-                                    <span class="mono" style="font-size:12px;color:var(--text-dim);" title=${u.agent_id}>${u.short_id}</span>
-                                    <span style="font-size:12px;color:var(--text-muted);">${u.memory_count} memor${u.memory_count === 1 ? 'y' : 'ies'} · ${unregisteredReassignSupported ? 'no owner' : 'historical author'}</span>
-                                </div>
-                                ${unregisteredReassignSupported
-                                    ? html`<button class="merge-btn" onClick=${() => setMergeTarget({ source: u.agent_id, sourceShort: u.short_id, memoryCount: u.memory_count })}>
-                                        Give to an agent & remove →
-                                    </button>`
-                                    : html`<div style="display:flex;gap:8px;flex-wrap:wrap;">
-                                        <button class="btn btn-sm" onClick=${() => { window.location.hash = '/search?agent=' + encodeURIComponent(u.agent_id); }}>
-                                            View memories
-                                        </button>
-                                        <button class="btn btn-sm" onClick=${() => { window.location.hash = '/access'; }}>
-                                            Access Controls →
-                                        </button>
-                                    </div>`}
-                            </div>
-                        `)}
                     </div>
                 </div>
             `}
@@ -18065,8 +18139,8 @@ function App() {
     // Persistent v12 macOS source-list sidebar across every screen so navigating
     // to any section keeps the unified v12 shell instead of snapping to v11.
     const navigation = html`
-        <nav aria-label="Dashboard" class="sidebar mx-sidebar">
-            <div class="sidebar-logo-row">
+        <nav aria-label="Dashboard" class="sidebar mx-sidebar" data-tauri-drag-region>
+            <div class="sidebar-logo-row" data-tauri-drag-region="deep">
                 <div class="sidebar-logo" data-tooltip-title="SAGE" data-tooltip="Your sovereign, consensus-governed memory node." data-tooltip-placement="right">S</div>
                 <span class="sidebar-brand">SAGE</span>
             </div>
@@ -18149,7 +18223,7 @@ function App() {
             ` : navigation}
         </div>
         <main class="main-content zoom-${textSize}">
-            <div class="top-bar">
+            <div class="top-bar" data-tauri-drag-region="deep">
                 ${compactMenu && html`<button class="mx-menu" aria-haspopup="dialog" onClick=${event => {
                     event.currentTarget.focus({preventScroll:true});
                     menuRef.current.showModal();
@@ -18165,7 +18239,7 @@ function App() {
                             event.preventDefault();
                             action.focus();
                         }
-                    }}>CEREBRUM <span class="sage-version" title="SAGE release">${sageVersion}</span> <span class="topbar-sep" aria-hidden="true">/</span> <span class="topbar-page">${PAGE_LABELS[page] || 'Your SAGE Brain'}</span></h1>
+                    }}><span class="topbar-brand">CEREBRUM </span><span class="sage-version" title="SAGE release">${sageVersion}</span><span class="topbar-sep" aria-hidden="true"> / </span><span class="topbar-page">${PAGE_LABELS[page] || 'Your SAGE Brain'}</span></h1>
                 <div class="spacer"></div>
                 <button type="button" class="spotlight-trigger" onClick=${() => setShowSpotlight(true)}
                     title="Search brain (⌘K)" aria-label="Search brain">
@@ -18239,8 +18313,9 @@ function App() {
             ${page === 'federation' && html`<${FederationPage} sse=${sseRef.current} />`}
             ${page === 'settings' && html`<${SettingsPage} onRunSetup=${reviewSetup} requestedTab=${settingsTabRequest} />`}
 
-            ${page !== 'explore' && html`<${ChainActivityLog} sse=${sseRef.current} />`}
-            <${HealthBar} paused=${showOnboarding !== false || showHelp} />
+            <${ChainActivityLog} sse=${sseRef.current} showActivity=${page !== 'explore'}>
+                <${HealthBar} paused=${showOnboarding !== false || showHelp} />
+            <//>
         </main>
         ${showHelp && html`<${HelpOverlay} textSize=${textSize} onClose=${() => setShowHelp(false)} initialSection=${helpSection} />`}
         <${BrainSpotlight} open=${showSpotlight} onClose=${() => setShowSpotlight(false)}
@@ -20978,7 +21053,7 @@ function FederationWarmup({ onState }) {
 // switch doesn't care which network the peer came from. Flipping it persists
 // config + restarts the node (re-unlock the vault after on an encrypted node).
 // onChange lets the page gate the join/host cards on the switch being ON.
-function FederationMasterSwitch({ onChange }) {
+function FederationMasterSwitch({ onChange, compact }) {
     const [st, setSt] = useState(null); // {enabled, configurable}
     const [busy, setBusy] = useState(false);
     const emit = (v) => { onChange && onChange(v); };
@@ -20987,7 +21062,7 @@ function FederationMasterSwitch({ onChange }) {
             .then(s => { setSt(s); emit(!!s.enabled); })
             .catch(() => { setSt({ enabled: false, configurable: false }); emit(false); });
     }, []);
-    if (!st) return html`<div class="fed-master fed-master-loading"><span class="muted">Checking federation…</span></div>`;
+    if (!st) return html`<div class="fed-master fed-master-loading ${compact ? 'fed-master-compact' : ''}"><span class="muted">Checking federation…</span></div>`;
     const toggle = async () => {
         const next = !st.enabled;
         const msg = next
@@ -21007,12 +21082,12 @@ function FederationMasterSwitch({ onChange }) {
             else { showToast(next ? 'Federation is on' : 'Federation is off', 'success'); setBusy(false); }
         } catch (e) { showToast(String(e.message || e), 'error'); setBusy(false); }
     };
-    return html`<div class="fed-master ${st.enabled ? 'on' : 'off'}">
+    return html`<div class="fed-master ${st.enabled ? 'on' : 'off'} ${compact ? 'fed-master-compact' : ''}">
         <div class="fed-master-main">
             <div class="fed-master-title">${statusDot(st.enabled)} Federation is ${st.enabled ? 'on' : 'off'}</div>
-            <div class="fed-master-desc muted">${st.enabled
+            ${!compact && html`<div class="fed-master-desc muted">${st.enabled
                 ? 'This node accepts connections from networks you link with — on your LAN or any route you provide. It only admits peers pinned to an agreement you approved.'
-                : 'Turn this on to connect your SAGE to another SAGE. Until then this node stays private — it accepts no inbound connections.'}</div>
+                : 'Turn this on to connect your SAGE to another SAGE. Until then this node stays private — it accepts no inbound connections.'}</div>`}
         </div>
         ${st.configurable
             ? html`<button class="btn ${st.enabled ? '' : 'btn-primary'}" style="white-space:nowrap;" disabled=${busy} onClick=${toggle}>${busy ? '…' : (st.enabled ? 'Turn off' : 'Turn on')}</button>`
@@ -21520,6 +21595,7 @@ function FederationPage({ navigation, target, sse, onJoinNetwork } = {}) {
     }, [mode]);
 
     const [openChain, setOpenChain] = useState('');
+    const [stageView, setStageView] = useState('globe'); // globe | groups
     const [agentReview, setAgentReview] = useState(null);
     const [reviewMissing, setReviewMissing] = useState(false);
     const reviewHeading = useRef(null);
@@ -21579,6 +21655,7 @@ function FederationPage({ navigation, target, sse, onJoinNetwork } = {}) {
             const note = result && result.peer_notified === false ? ' Peer notification could not be delivered.' : '';
             showToast(`Trust revoked with ${peerName}.${note}`, result && result.peer_notified === false ? 'warning' : 'success');
             setOpenChain('');
+            setAgentReview(null);
             await load();
         }
         catch (e) { showToast(String(e.message || e), 'error'); }
@@ -21641,6 +21718,13 @@ function FederationPage({ navigation, target, sse, onJoinNetwork } = {}) {
     const hiddenPastCount = pastConns.length - visiblePastConns.length;
     const liveChainKey = liveConns.map(c => c.remote_chain_id).sort().join(',');
 
+    useEffect(() => {
+        if (conns !== null && openChain && !liveConns.some(c => c.remote_chain_id === openChain)) {
+            setOpenChain('');
+            setAgentReview(null);
+        }
+    }, [conns, openChain, liveChainKey]);
+
     // Per-connection at-a-glance summary for the connection rows. Discovery
     // posture is one operator decision per link, so the row states it without
     // expanding the whole management panel: one bounded read per live
@@ -21676,131 +21760,7 @@ function FederationPage({ navigation, target, sse, onJoinNetwork } = {}) {
     if (mode === 'guest') return html`<div class="page fed-page"><${GuestJoinWizard} recoveryPeer=${recoveryPeer} onExit=${exitJoinWizard} /></div>`;
     if (mode === 'host') return html`<div class="page fed-page"><${HostJoinWizard} onExit=${() => setMode('landing')} /></div>`;
 
-    return html`${navigation}<div class="page fed-page">
-        <div class="fed-landing">
-            <header class="fed-page-head">
-                <div class="fed-page-title">
-                    <h1 ref=${landing} tabIndex="-1">Federation</h1>
-                    <p class="fed-landing-sub muted">Connect a separate network to choose visible agents and share memories. To add this computer to another SAGE network, use Join a SAGE network. To add another computer to this network, use Connect agent → Add a SAGE node.</p>
-                    <${FedGreenRail} />
-                </div>
-                <div class="fed-page-actions">
-                    <button class="btn" data-action="join-network"
-                        onClick=${() => onJoinNetwork ? onJoinNetwork() : setShowJoinNetwork(true)}>Join a SAGE network</button>
-                    <${FederationMasterSwitch} onChange=${setFedOn} />
-                    ${fedOn && liveConns.length > 0 && html`<button class="btn ${showConnect ? '' : 'btn-primary'}"
-                        onClick=${() => setShowConnect(current => !current)}>${showConnect ? 'Close' : 'Connect a SAGE'}</button>`}
-                </div>
-            </header>
-            ${fedOn && html`<${NetworkNameEditor} />`}
-            ${err && html`<div class="fed-err" role="alert">Couldn't load connections: ${err}</div>`}
-            ${reviewMissing && html`<p class="fed-err" ref=${reviewHeading} tabIndex="-1" role="alert">
-                The connection to ${target.id} changed or is no longer active. Return to the map and check sharing again.
-            </p>`}
-            ${remoteNotice && html`<div class="fed-peer-revoke-notice" role="status">
-                <div>
-                    <strong>${remoteNotice.peer_name || 'Other SAGE'} ended this connection</strong>
-                    <p>${remoteNotice.ended_message || 'The other SAGE revoked the trusted link. Live Read and future Copy synchronization stopped immediately.'} Memories already saved on either SAGE remain local until their owner explicitly deletes them. To reconnect, ask them to create a new connection code, then scan or paste it here.</p>
-                </div>
-                <div class="fed-peer-revoke-actions">
-                    ${fedOn && html`<button class="btn btn-primary" onClick=${() => beginGuestRejoin(remoteNotice)}>Pair again with ${remoteNotice.peer_name || 'this SAGE'}</button>`}
-                    <button class="btn" aria-label="Dismiss connection-ended notice" onClick=${dismissRemoteNotice}>Dismiss</button>
-                </div>
-            </div>`}
-            ${fedOn === false && html`<div class="fed-off-note muted">Federation is off, so connecting or hosting a separate SAGE connection is unavailable. You can still join this computer to another SAGE network with a pairing code.</div>`}
-            ${html`<${FederationWarmup} onState=${(ready) => setWarming(!ready)} />`}
-            ${(fedOn || (conns && conns.length > 0)) && html`<div class="fed-conns">
-                <h2>Your trusted SAGEs <${HelpTip} text="A trusted SAGE is a live, approved link to another SAGE. Its sharing and sync controls only work while this link is active." /></h2>
-                ${liveConns.length > 0 && html`<div class="fed-conns-explain muted">The scan and spoken code establish <strong>trust</strong>. Open a connection to manage domain permissions. <strong>Pause</strong> temporarily stops sharing and work requests without losing the pairing; permanent revocation lives inside the connection details.</div>`}
-                ${conns === null && html`<div class="muted">Loading…</div>`}
-                ${conns && liveConns.length === 0 && html`
-                    <${EmptyState} icon="federation"
-                        headline="Your federation starts here"
-                        hint=${fedOn
-                            ? "Connect another SAGE to discover its agents and collaborate across computers. Choose memory access after connecting."
-                            : "Turn federation on above to connect another SAGE and discover its agents."}
-                        actionLabel=${fedOn ? 'Use a connection code' : null}
-                        onAction=${fedOn ? (() => setMode('guest')) : null} />
-                `}
-                ${liveConns.map(c => {
-                    const status = connectionReachability[c.remote_chain_id];
-                    const route = federationConnectionRoute(status);
-                    const routeView = federationRoutePresentation(route);
-                    const routeUsable = ['direct', 'p2p_direct', 'relay', 'degraded', 'old_peer'].includes(route.state);
-                    const actionIntent = federationConnectionActionIntent(route);
-                    const actionLabel = status && status.checking
-                        ? 'Checking…'
-                        : federationConnectionAction(route, c.sharing_paused);
-                    const routeDetail = status && status.checking && status.cached
-                        ? `Last check: ${routeView.label} · checking again in the background`
-                        : `${routeView.label} · ${routeView.detail}`;
-                    const role = c.local_role === 'host' ? 'connection code created here' : (c.local_role === 'guest' ? 'connection code scanned here' : 'older direct relationship');
-                    const summary = openChain === c.remote_chain_id ? null : fedSummaries[c.remote_chain_id];
-                    const summaryCount = summary && Array.isArray(summary.agent_ids) ? summary.agent_ids.length : 0;
-                    const discoveryLabel = !summary
-                        ? ''
-                        : (summary.mode === 'none'
-                            ? 'No agents visible'
-                            : (summary.mode === 'all'
-                                ? 'All agents visible'
-                                : `${summaryCount} agent${summaryCount === 1 ? '' : 's'} visible`));
-                    return html`<div class="fed-conn-wrap" key=${c.remote_chain_id}>
-                    <div class="fed-conn-row">
-                        <button class="fed-conn-main fed-conn-expand" aria-expanded=${openChain === c.remote_chain_id}
-                            aria-controls=${`fed-connection-${c.remote_chain_id}`}
-                            onClick=${() => { setAgentReview(null); setOpenChain(openChain === c.remote_chain_id ? '' : c.remote_chain_id); }}>
-                            <span class="fed-conn-status ${routeUsable ? (c.sharing_paused ? 'paused' : 'on') : (routeView.tone === 'danger' ? 'blocked' : 'off')}"></span>
-                            <span class="fed-conn-body">
-                                <span class="fed-conn-head">
-                                    <span class="fed-conn-name">${c.peer_name || 'Other SAGE'}</span>
-                                    ${discoveryLabel && html`<span class="fed-conn-badge ${summary.mode === 'all' ? '' : 'narrowed'}">${discoveryLabel}</span>`}
-                                    <span class="fed-conn-role">${role}</span>
-                                </span>
-                                <span class="fed-conn-meta muted">${c.sharing_paused && routeUsable ? 'sharing paused · pairing preserved' : routeDetail}</span>
-                            </span>
-                            <span class="fed-conn-chev">${openChain === c.remote_chain_id ? '▾' : '▸'}</span>
-                        </button>
-                        <button class="btn fed-conn-off ${!routeUsable || c.sharing_paused ? 'btn-primary' : ''}"
-                            disabled=${busyChain === c.remote_chain_id || (status && status.checking)}
-                            aria-label=${`${actionLabel} with ${c.peer_name || 'Other SAGE'}`}
-                            onClick=${() => actionIntent === 'pair_again'
-                                ? beginGuestRejoin(c)
-                                : actionIntent === 'retry'
-                                    ? reconnect(c)
-                                    : pause(c, !c.sharing_paused)}>${busyChain === c.remote_chain_id ? 'Working…' : actionLabel}</button>
-                    </div>
-                    ${openChain === c.remote_chain_id && html`<div id=${`fed-connection-${c.remote_chain_id}`}>
-                        ${target?.id === c.remote_chain_id && !reviewMissing && html`<h3 ref=${reviewHeading} tabIndex="-1">
-                            Review sharing with ${c.peer_name || 'this network'} · ${c.remote_chain_id}
-                        </h3>`}
-                        <${FedPermissionsPanel} conn=${c}
-                            agentReview=${agentReview?.chain === c.remote_chain_id && agentReview.operator === c.peer_agent_id ? agentReview : null}
-                            pauseReceipt=${pauseReceipt} incomingReview=${target?.id === c.remote_chain_id && !reviewMissing && target.incoming} reviewTopic=${target?.id === c.remote_chain_id && !reviewMissing ? target.topic : null} localName=${localName} connectionStatus=${status} revokeBusy=${busyChain === c.remote_chain_id} onRevoke=${() => revoke(c)}
-                            onVisibility=${policy => setFedSummaries(prev => ({ ...prev, [c.remote_chain_id]: policy }))} />
-                    </div>`}
-                </div>`; })}
-                ${pastConns.length > 0 && html`<div class="fed-past">
-                    <button class="fed-past-toggle" onClick=${() => setShowPast(!showPast)} aria-expanded=${showPast} aria-controls="fed-past-connections">
-                        <span>${showPast ? '▾' : '▸'}</span> Previous connections (${visiblePastConns.length})
-                    </button>
-                    ${showPast && html`<div class="fed-past-list" id="fed-past-connections">
-                        ${visiblePastConns.map(c => html`<div class="fed-conn-row fed-conn-past" key=${pastConnectionKey(c)}>
-                            <span class="fed-conn-status off"></span>
-                            <span class="fed-conn-name">${c.peer_name || 'Other SAGE'}</span>
-                            <span class="fed-conn-meta muted">${c.expired ? 'expired' : (c.ended_by === 'revoked_by_peer' ? 'ended by the other SAGE' : 'ended')}</span>
-                            ${c.ended_message && html`<span class="fed-past-reason muted">${c.ended_message}</span>`}
-                            ${c.ended_at && html`<time class="fed-past-time muted" datetime=${c.ended_at}>${new Date(c.ended_at).toLocaleString()}</time>`}
-                            <span class="fed-past-actions">
-                                ${fedOn && html`<button class="btn" onClick=${() => beginGuestRejoin(c)}>Pair again…</button>`}
-                                <button class="btn" onClick=${() => hidePastConnection(c)}>Hide from this list</button>
-                            </span>
-                        </div>`)}
-                        ${visiblePastConns.length > 0 && html`<p class="muted">Pairing again requires a new connection code and approval from both people.</p>`}
-                        ${hiddenPastCount > 0 && html`<button class="btn" onClick=${showHiddenPastConnections}>Show ${hiddenPastCount} hidden ${hiddenPastCount === 1 ? 'connection' : 'connections'}</button>`}
-                    </div>`}
-                </div>`}
-            </div>`}
-            ${fedOn && !warming && (liveConns.length === 0 || showConnect) && html`<section class="fed-onboarding" aria-label="Connect another SAGE">
+    const onboardingSection = html`${html`<section class="fed-onboarding" aria-label="Connect another SAGE">
                 <h2>Connect another SAGE</h2><p>Open Federation on both computers. Create a code on one, then scan or paste it on the other.</p>
                 <ol class="fed-onboarding-steps"><li><span>1</span><div><strong>Exchange codes</strong><small>Introduce the two computers.</small></div></li><li><span>2</span><div><strong>Verify together</strong><small>Each person confirms a short number.</small></div></li><li><span>3</span><div><strong>Explore agents</strong><small>Find agents. Choose memory sharing separately.</small></div></li></ol>
                 <div class="fed-roles">
@@ -21815,37 +21775,387 @@ function FederationPage({ navigation, target, sse, onJoinNetwork } = {}) {
                     <div class="fed-role-desc">Start here if neither computer has a code yet. Show it to the other SAGE.</div>
                 </button>
                 </div><p class="fed-onboarding-note">Already paired? Use your existing connection above. A laptop can move between networks without pairing again.</p>
-            </section>`}
+            </section>`}`;
 
-            ${liveConns.length > 0 && html`<details class="fed-collapsible" open>
-                <summary>
-                    <span><strong>Explore agents</strong><small class="muted">See listed agents by network, check messaging contacts and review memory sharing.</small></span>
-                </summary>
-                <${FederationConnectome} Tour=${ExplorerTour} Evidence=${Evidence} LocalMessages=${LocalAgentMessages} sse=${sse}
-                    connections=${liveConns} visibilityRules=${fedSummaries} statuses=${connectionReachability} localChain=${localChain} localName=${localName}
-                    enabled=${fedOn === true} busyChain=${busyChain} onPause=${pause} onRevoke=${revoke}
-                    onManage=${(conn, review) => {
-                        const chain = conn.remote_chain_id;
-                        setAgentReview(review ? { ...review, chain, operator: conn.peer_agent_id } : null);
-                        setOpenChain(chain);
-                        requestAnimationFrame(() => {
-                            const panel = document.getElementById(`fed-connection-${chain}`);
-                            if (review && panel?.querySelector('.fed-agent-review')) return;
-                            const toggle = panel?.closest('.fed-conn-wrap')?.querySelector('.fed-conn-expand');
-                            if (toggle?.getAttribute('aria-controls') !== panel?.id || !toggle) return;
-                            toggle.focus({ preventScroll: true });
-                            toggle.scrollIntoView({ block: 'start' });
-                        });
-                    }} />
-            </details>`}
+    if (navigation) {
+        return html`${navigation}<div class="page fed-page">
+            <div class="fed-landing">
+                <header class="fed-page-head">
+                    <div class="fed-page-title">
+                        <h1 ref=${landing} tabIndex="-1">Federation</h1>
+                        <p class="fed-landing-sub muted">Connect a separate network to choose visible agents and share memories. To add this computer to another SAGE network, use Join a SAGE network. To add another computer to this network, use Connect agent → Add a SAGE node.</p>
+                        <${FedGreenRail} />
+                    </div>
+                    <div class="fed-page-actions">
+                        <button class="btn" data-action="join-network"
+                            onClick=${() => onJoinNetwork ? onJoinNetwork() : setShowJoinNetwork(true)}>Join a SAGE network</button>
+                        <${FederationMasterSwitch} onChange=${setFedOn} />
+                        ${fedOn && liveConns.length > 0 && html`<button class="btn ${showConnect ? '' : 'btn-primary'}"
+                            onClick=${() => setShowConnect(current => !current)}>${showConnect ? 'Close' : 'Connect a SAGE'}</button>`}
+                    </div>
+                </header>
+                ${fedOn && html`<${NetworkNameEditor} />`}
+                ${err && html`<div class="fed-err" role="alert">Couldn't load connections: ${err}</div>`}
+                ${reviewMissing && html`<p class="fed-err" ref=${reviewHeading} tabIndex="-1" role="alert">
+                    The connection to ${target.id} changed or is no longer active. Return to the map and check sharing again.
+                </p>`}
+                ${remoteNotice && html`<div class="fed-peer-revoke-notice" role="status">
+                    <div>
+                        <strong>${remoteNotice.peer_name || 'Other SAGE'} ended this connection</strong>
+                        <p>${remoteNotice.ended_message || 'The other SAGE revoked the trusted link. Live Read and future Copy synchronization stopped immediately.'} Memories already saved on either SAGE remain local until their owner explicitly deletes them. To reconnect, ask them to create a new connection code, then scan or paste it here.</p>
+                    </div>
+                    <div class="fed-peer-revoke-actions">
+                        ${fedOn && html`<button class="btn btn-primary" onClick=${() => beginGuestRejoin(remoteNotice)}>Pair again with ${remoteNotice.peer_name || 'this SAGE'}</button>`}
+                        <button class="btn" aria-label="Dismiss connection-ended notice" onClick=${dismissRemoteNotice}>Dismiss</button>
+                    </div>
+                </div>`}
+                ${fedOn === false && html`<div class="fed-off-note muted">Federation is off, so connecting or hosting a separate SAGE connection is unavailable. You can still join this computer to another SAGE network with a pairing code.</div>`}
+                ${html`<${FederationWarmup} onState=${(ready) => setWarming(!ready)} />`}
+                ${(fedOn || (conns && conns.length > 0)) && html`<div class="fed-conns">
+                    <h2>Your trusted SAGEs <${HelpTip} text="A trusted SAGE is a live, approved link to another SAGE. Its sharing and sync controls only work while this link is active." /></h2>
+                    ${liveConns.length > 0 && html`<div class="fed-conns-explain muted">The scan and spoken code establish <strong>trust</strong>. Open a connection to manage domain permissions. <strong>Pause</strong> temporarily stops sharing and work requests without losing the pairing; permanent revocation lives inside the connection details.</div>`}
+                    ${conns === null && html`<div class="muted">Loading…</div>`}
+                    ${conns && liveConns.length === 0 && html`
+                        <${EmptyState} icon="federation"
+                            headline="Your federation starts here"
+                            hint=${fedOn
+                                ? "Connect another SAGE to discover its agents and collaborate across computers. Choose memory access after connecting."
+                                : "Turn federation on above to connect another SAGE and discover its agents."}
+                            actionLabel=${fedOn ? 'Use a connection code' : null}
+                            onAction=${fedOn ? (() => setMode('guest')) : null} />
+                    `}
+                    ${liveConns.map(c => {
+                        const status = connectionReachability[c.remote_chain_id];
+                        const route = federationConnectionRoute(status);
+                        const routeView = federationRoutePresentation(route);
+                        const routeUsable = ['direct', 'p2p_direct', 'relay', 'degraded', 'old_peer'].includes(route.state);
+                        const actionIntent = federationConnectionActionIntent(route);
+                        const actionLabel = status && status.checking
+                            ? 'Checking…'
+                            : federationConnectionAction(route, c.sharing_paused);
+                        const routeDetail = status && status.checking && status.cached
+                            ? `Last check: ${routeView.label} · checking again in the background`
+                            : `${routeView.label} · ${routeView.detail}`;
+                        const role = c.local_role === 'host' ? 'connection code created here' : (c.local_role === 'guest' ? 'connection code scanned here' : 'older direct relationship');
+                        const summary = openChain === c.remote_chain_id ? null : fedSummaries[c.remote_chain_id];
+                        const summaryCount = summary && Array.isArray(summary.agent_ids) ? summary.agent_ids.length : 0;
+                        const discoveryLabel = !summary
+                            ? ''
+                            : (summary.mode === 'none'
+                                ? 'No agents visible'
+                                : (summary.mode === 'all'
+                                    ? 'All agents visible'
+                                    : `${summaryCount} agent${summaryCount === 1 ? '' : 's'} visible`));
+                        return html`<div class="fed-conn-wrap" key=${c.remote_chain_id}>
+                        <div class="fed-conn-row">
+                            <button class="fed-conn-main fed-conn-expand" aria-expanded=${openChain === c.remote_chain_id}
+                                aria-controls=${`fed-connection-${c.remote_chain_id}`}
+                                onClick=${() => { setAgentReview(null); setOpenChain(openChain === c.remote_chain_id ? '' : c.remote_chain_id); }}>
+                                <span class="fed-conn-status ${routeUsable ? (c.sharing_paused ? 'paused' : 'on') : (routeView.tone === 'danger' ? 'blocked' : 'off')}"></span>
+                                <span class="fed-conn-body">
+                                    <span class="fed-conn-head">
+                                        <span class="fed-conn-name">${c.peer_name || 'Other SAGE'}</span>
+                                        ${discoveryLabel && html`<span class="fed-conn-badge ${summary.mode === 'all' ? '' : 'narrowed'}">${discoveryLabel}</span>`}
+                                        <span class="fed-conn-role">${role}</span>
+                                    </span>
+                                    <span class="fed-conn-meta muted">${c.sharing_paused && routeUsable ? 'sharing paused · pairing preserved' : routeDetail}</span>
+                                </span>
+                                <span class="fed-conn-chev">${openChain === c.remote_chain_id ? '▾' : '▸'}</span>
+                            </button>
+                            <button class="btn fed-conn-off ${!routeUsable || c.sharing_paused ? 'btn-primary' : ''}"
+                                disabled=${busyChain === c.remote_chain_id || (status && status.checking)}
+                                aria-label=${`${actionLabel} with ${c.peer_name || 'Other SAGE'}`}
+                                onClick=${() => actionIntent === 'pair_again'
+                                    ? beginGuestRejoin(c)
+                                    : actionIntent === 'retry'
+                                        ? reconnect(c)
+                                        : pause(c, !c.sharing_paused)}>${busyChain === c.remote_chain_id ? 'Working…' : actionLabel}</button>
+                        </div>
+                        ${openChain === c.remote_chain_id && html`<div id=${`fed-connection-${c.remote_chain_id}`}>
+                            ${target?.id === c.remote_chain_id && !reviewMissing && html`<h3 ref=${reviewHeading} tabIndex="-1">
+                                Review sharing with ${c.peer_name || 'this network'} · ${c.remote_chain_id}
+                            </h3>`}
+                            <${FedPermissionsPanel} conn=${c}
+                                agentReview=${agentReview?.chain === c.remote_chain_id && agentReview.operator === c.peer_agent_id ? agentReview : null}
+                                pauseReceipt=${pauseReceipt} incomingReview=${target?.id === c.remote_chain_id && !reviewMissing && target.incoming} reviewTopic=${target?.id === c.remote_chain_id && !reviewMissing ? target.topic : null} localName=${localName} connectionStatus=${status} revokeBusy=${busyChain === c.remote_chain_id} onRevoke=${() => revoke(c)}
+                                onVisibility=${policy => setFedSummaries(prev => ({ ...prev, [c.remote_chain_id]: policy }))} />
+                        </div>`}
+                    </div>`; })}
+                    ${pastConns.length > 0 && html`<div class="fed-past">
+                        <button class="fed-past-toggle" onClick=${() => setShowPast(!showPast)} aria-expanded=${showPast} aria-controls="fed-past-connections">
+                            <span>${showPast ? '▾' : '▸'}</span> Previous connections (${visiblePastConns.length})
+                        </button>
+                        ${showPast && html`<div class="fed-past-list" id="fed-past-connections">
+                            ${visiblePastConns.map(c => html`<div class="fed-conn-row fed-conn-past" key=${pastConnectionKey(c)}>
+                                <span class="fed-conn-status off"></span>
+                                <span class="fed-conn-name">${c.peer_name || 'Other SAGE'}</span>
+                                <span class="fed-conn-meta muted">${c.expired ? 'expired' : (c.ended_by === 'revoked_by_peer' ? 'ended by the other SAGE' : 'ended')}</span>
+                                ${c.ended_message && html`<span class="fed-past-reason muted">${c.ended_message}</span>`}
+                                ${c.ended_at && html`<time class="fed-past-time muted" datetime=${c.ended_at}>${new Date(c.ended_at).toLocaleString()}</time>`}
+                                <span class="fed-past-actions">
+                                    ${fedOn && html`<button class="btn" onClick=${() => beginGuestRejoin(c)}>Pair again…</button>`}
+                                    <button class="btn" onClick=${() => hidePastConnection(c)}>Hide from this list</button>
+                                </span>
+                            </div>`)}
+                            ${visiblePastConns.length > 0 && html`<p class="muted">Pairing again requires a new connection code and approval from both people.</p>`}
+                            ${hiddenPastCount > 0 && html`<button class="btn" onClick=${showHiddenPastConnections}>Show ${hiddenPastCount} hidden ${hiddenPastCount === 1 ? 'connection' : 'connections'}</button>`}
+                        </div>`}
+                    </div>`}
+                </div>`}
+                ${fedOn && !warming && (liveConns.length === 0 || showConnect) && onboardingSection}
 
-            ${fedOn && html`<details class="fed-collapsible">
-                <summary>
-                    <span><strong>Sharing groups</strong><small class="muted">Share one set of topics with more than one trusted SAGE at once.</small></span>
-                </summary>
-                <${SharingSyncGroupsPanel} connections=${liveConns} reachability=${connectionReachability} />
-            </details>`}
-        </div>
+                ${liveConns.length > 0 && html`<details class="fed-collapsible" open>
+                    <summary>
+                        <span><strong>Explore agents</strong><small class="muted">See listed agents by network, check messaging contacts and review memory sharing.</small></span>
+                    </summary>
+                    <${FederationConnectome} Tour=${ExplorerTour} Evidence=${Evidence} LocalMessages=${LocalAgentMessages} sse=${sse}
+                        connections=${liveConns} visibilityRules=${fedSummaries} statuses=${connectionReachability} localChain=${localChain} localName=${localName}
+                        enabled=${fedOn === true} busyChain=${busyChain} onPause=${pause} onRevoke=${revoke}
+                        onManage=${(conn, review) => {
+                            const chain = conn.remote_chain_id;
+                            setAgentReview(review ? { ...review, chain, operator: conn.peer_agent_id } : null);
+                            setOpenChain(chain);
+                            requestAnimationFrame(() => {
+                                const panel = document.getElementById(`fed-connection-${chain}`);
+                                if (review && panel?.querySelector('.fed-agent-review')) return;
+                                const toggle = panel?.closest('.fed-conn-wrap')?.querySelector('.fed-conn-expand');
+                                if (toggle?.getAttribute('aria-controls') !== panel?.id || !toggle) return;
+                                toggle.focus({ preventScroll: true });
+                                toggle.scrollIntoView({ block: 'start' });
+                            });
+                        }} />
+                </details>`}
+
+                ${fedOn && html`<details class="fed-collapsible">
+                    <summary>
+                        <span><strong>Sharing groups</strong><small class="muted">Share one set of topics with more than one trusted SAGE at once.</small></span>
+                    </summary>
+                    <${SharingSyncGroupsPanel} connections=${liveConns} reachability=${connectionReachability} />
+                </details>`}
+            </div>
+            ${!onJoinNetwork && showJoinNetwork && html`<${NetworkJoinGuestPanel} onClose=${() => setShowJoinNetwork(false)} />`}
+        </div>`;
+    }
+
+    const selectedPeer = openChain ? liveConns.find(c => c.remote_chain_id === openChain) || null : null;
+    const selectedPeerStatus = selectedPeer ? connectionReachability[selectedPeer.remote_chain_id] : null;
+    const selectedPeerRoute = selectedPeer ? federationConnectionRoute(selectedPeerStatus) : null;
+    const selectedPeerUsable = selectedPeerRoute ? ['direct', 'p2p_direct', 'relay', 'degraded', 'old_peer'].includes(selectedPeerRoute.state) : false;
+    const selectedPeerIntent = selectedPeerRoute ? federationConnectionActionIntent(selectedPeerRoute) : 'pause';
+    const selectedPeerAction = selectedPeer
+        ? (selectedPeerStatus && selectedPeerStatus.checking ? 'Checking…' : federationConnectionAction(selectedPeerRoute, selectedPeer.sharing_paused))
+        : '';
+
+    return html`<div class="page fed-page fed-split-view">
+        <aside class="fed-master-rail" aria-label="Federation networks">
+            <div class="fed-rail-head">
+                <div class="fed-rail-title-row">
+                    <h1 ref=${landing} tabIndex="-1">Federation</h1>
+                    ${fedOn && liveConns.length > 0 && html`<button class="btn ${showConnect ? '' : 'btn-primary'} fed-rail-connect-btn"
+                        onClick=${() => {
+                            const next = !showConnect;
+                            setShowConnect(next);
+                            if (next) setOpenChain('');
+                        }}>${showConnect ? 'Close' : '+ Connect'}</button>`}
+                </div>
+                <${FederationMasterSwitch} compact=${true} onChange=${setFedOn} />
+                <div class="fed-rail-quick-actions">
+                    <button class="btn fed-rail-join-btn" data-action="join-network"
+                        onClick=${() => onJoinNetwork ? onJoinNetwork() : setShowJoinNetwork(true)}>Join a SAGE network</button>
+                </div>
+                ${fedOn && html`<${NetworkNameEditor} />`}
+                <${FedGreenRail} />
+            </div>
+
+            ${(liveConns.length > 0 || fedOn) && html`
+                <div class="fed-rail-stage-nav" role="group" aria-label="Federation views">
+                    ${liveConns.length > 0 ? html`
+                        <button type="button" aria-pressed=${!selectedPeer && !showConnect && stageView === 'globe'}
+                            class="fed-stage-nav-btn ${!selectedPeer && !showConnect && stageView === 'globe' ? 'active' : ''}"
+                            onClick=${() => { setOpenChain(''); setShowConnect(false); setStageView('globe'); }}>
+                            <span>3D Globe & Agents</span>
+                            <span class="fed-stage-count">${liveConns.length}</span>
+                        </button>
+                    ` : (fedOn && !warming && html`
+                        <button type="button" aria-pressed=${!selectedPeer && stageView !== 'groups'}
+                            class="fed-stage-nav-btn ${!selectedPeer && stageView !== 'groups' ? 'active' : ''}"
+                            onClick=${() => { setOpenChain(''); setShowConnect(false); setStageView('globe'); }}>
+                            <span>Connect a SAGE</span>
+                        </button>
+                    `)}
+                    ${fedOn && html`
+                        <button type="button" aria-pressed=${!selectedPeer && !showConnect && stageView === 'groups'}
+                            class="fed-stage-nav-btn ${!selectedPeer && !showConnect && stageView === 'groups' ? 'active' : ''}"
+                            onClick=${() => { setOpenChain(''); setShowConnect(false); setStageView('groups'); }}>
+                            <span>Sharing groups</span>
+                        </button>
+                    `}
+                </div>
+            `}
+
+            <div class="fed-rail-scroll">
+                ${err && html`<div class="fed-err" role="alert">Couldn't load connections: ${err}</div>`}
+                ${(fedOn || (conns && conns.length > 0)) && html`<div class="fed-conns fed-rail-conns">
+                    <div class="fed-rail-section-label">
+                        <span>Trusted SAGEs</span>
+                        <${HelpTip} text="Select a trusted SAGE to manage agent visibility, domain permissions, or pause sharing." />
+                    </div>
+                    ${conns === null && html`<div class="muted" style="padding:8px 4px;font-size:12px;">Loading…</div>`}
+                    ${conns && liveConns.length === 0 && html`<div class="muted" style="padding:8px 4px;font-size:12px;">No trusted SAGEs yet.</div>`}
+                    ${liveConns.map(c => {
+                        const status = connectionReachability[c.remote_chain_id];
+                        const route = federationConnectionRoute(status);
+                        const routeView = federationRoutePresentation(route);
+                        const routeUsable = ['direct', 'p2p_direct', 'relay', 'degraded', 'old_peer'].includes(route.state);
+                        const routeDetail = status && status.checking && status.cached
+                            ? `Checking · ${routeView.label}`
+                            : routeView.label;
+                        const summary = fedSummaries[c.remote_chain_id];
+                        const summaryCount = summary && Array.isArray(summary.agent_ids) ? summary.agent_ids.length : 0;
+                        const discoveryLabel = !summary
+                            ? ''
+                            : (summary.mode === 'none'
+                                ? 'No agents'
+                                : (summary.mode === 'all'
+                                    ? 'All agents'
+                                    : `${summaryCount} agent${summaryCount === 1 ? '' : 's'}`));
+                        const isSelected = openChain === c.remote_chain_id;
+                        return html`<div class="fed-conn-wrap ${isSelected ? 'selected' : ''}" key=${c.remote_chain_id}>
+                            <button class="fed-conn-main fed-conn-expand fed-rail-peer-btn ${isSelected ? 'selected' : ''}"
+                                aria-expanded=${isSelected}
+                                aria-controls=${`fed-connection-${c.remote_chain_id}`}
+                                onClick=${() => {
+                                    setAgentReview(null);
+                                    setShowConnect(false);
+                                    setOpenChain(isSelected ? '' : c.remote_chain_id);
+                                }}>
+                                <span class="fed-conn-status ${routeUsable ? (c.sharing_paused ? 'paused' : 'on') : (routeView.tone === 'danger' ? 'blocked' : 'off')}"></span>
+                                <span class="fed-conn-body">
+                                    <span class="fed-conn-head">
+                                        <span class="fed-conn-name">${c.peer_name || 'Other SAGE'}</span>
+                                        ${discoveryLabel && html`<span class="fed-conn-badge ${summary.mode === 'all' ? '' : 'narrowed'}">${discoveryLabel}</span>`}
+                                    </span>
+                                    <span class="fed-conn-meta muted">${c.sharing_paused && routeUsable ? 'Paused · pairing saved' : routeDetail}</span>
+                                </span>
+                                <span class="fed-conn-chev" aria-hidden="true">›</span>
+                            </button>
+                        </div>`;
+                    })}
+                    ${pastConns.length > 0 && html`<div class="fed-past">
+                        <button class="fed-past-toggle" onClick=${() => setShowPast(!showPast)} aria-expanded=${showPast} aria-controls="fed-past-connections">
+                            <span>${showPast ? '▾' : '▸'}</span> Previous (${visiblePastConns.length})
+                        </button>
+                        ${showPast && html`<div class="fed-past-list" id="fed-past-connections">
+                            ${visiblePastConns.map(c => html`<div class="fed-conn-row fed-conn-past" key=${pastConnectionKey(c)}>
+                                <span class="fed-conn-status off"></span>
+                                <span class="fed-conn-name">${c.peer_name || 'Other SAGE'}</span>
+                                <span class="fed-conn-meta muted">${c.expired ? 'expired' : (c.ended_by === 'revoked_by_peer' ? 'ended by peer' : 'ended')}</span>
+                                <span class="fed-past-actions">
+                                    ${fedOn && html`<button class="btn" onClick=${() => beginGuestRejoin(c)}>Pair again…</button>`}
+                                    <button class="btn" onClick=${() => hidePastConnection(c)}>Hide</button>
+                                </span>
+                            </div>`)}
+                            ${hiddenPastCount > 0 && html`<button class="btn" onClick=${showHiddenPastConnections}>Show ${hiddenPastCount} hidden</button>`}
+                        </div>`}
+                    </div>`}
+                </div>`}
+            </div>
+        </aside>
+
+        <section class="fed-detail-stage" aria-label="Federation workspace">
+            ${reviewMissing && html`<p class="fed-err" ref=${reviewHeading} tabIndex="-1" role="alert">
+                The connection to ${target.id} changed or is no longer active. Return to the map and check sharing again.
+            </p>`}
+            ${remoteNotice && html`<div class="fed-peer-revoke-notice" role="status">
+                <div>
+                    <strong>${remoteNotice.peer_name || 'Other SAGE'} ended this connection</strong>
+                    <p>${remoteNotice.ended_message || 'The other SAGE revoked the trusted link. Live Read and future Copy synchronization stopped immediately.'} Memories already saved on either SAGE remain local until their owner explicitly deletes them.</p>
+                </div>
+                <div class="fed-peer-revoke-actions">
+                    ${fedOn && html`<button class="btn btn-primary" onClick=${() => beginGuestRejoin(remoteNotice)}>Pair again with ${remoteNotice.peer_name || 'this SAGE'}</button>`}
+                    <button class="btn" aria-label="Dismiss connection-ended notice" onClick=${dismissRemoteNotice}>Dismiss</button>
+                </div>
+            </div>`}
+            ${html`<${FederationWarmup} onState=${(ready) => setWarming(!ready)} />`}
+
+            ${selectedPeer ? html`
+                <div class="fed-stage-peer-wrap" id=${`fed-connection-${selectedPeer.remote_chain_id}`} tabIndex="-1">
+                    <div class="fed-stage-peer-bar">
+                        <button type="button" class="btn fed-stage-back-btn" onClick=${() => {
+                            const prevChain = selectedPeer.remote_chain_id;
+                            setOpenChain('');
+                            requestAnimationFrame(() => {
+                                const btn = document.querySelector(`.fed-master-rail [aria-controls="fed-connection-${CSS.escape(prevChain)}"]`);
+                                btn?.focus({ preventScroll: true });
+                            });
+                        }}>← ${stageView === 'groups' ? 'Sharing groups' : '3D Globe'}</button>
+                        <div class="fed-stage-peer-title">
+                            <strong>${selectedPeer.peer_name || 'Other SAGE'}</strong>
+                            <span class="muted">${selectedPeer.local_role === 'host' ? 'code created here' : (selectedPeer.local_role === 'guest' ? 'code scanned here' : 'direct link')}</span>
+                        </div>
+                        <button class="btn fed-conn-off ${!selectedPeerUsable || selectedPeer.sharing_paused ? 'btn-primary' : ''}"
+                            disabled=${busyChain === selectedPeer.remote_chain_id || (selectedPeerStatus && selectedPeerStatus.checking)}
+                            aria-label=${`${selectedPeerAction} with ${selectedPeer.peer_name || 'Other SAGE'}`}
+                            onClick=${() => selectedPeerIntent === 'pair_again'
+                                ? beginGuestRejoin(selectedPeer)
+                                : selectedPeerIntent === 'retry'
+                                    ? reconnect(selectedPeer)
+                                    : pause(selectedPeer, !selectedPeer.sharing_paused)}>${busyChain === selectedPeer.remote_chain_id ? 'Working…' : selectedPeerAction}</button>
+                    </div>
+                    <div class="fed-stage-peer-body">
+                        ${target?.id === selectedPeer.remote_chain_id && !reviewMissing && html`<h3 ref=${reviewHeading} tabIndex="-1">
+                            Review sharing with ${selectedPeer.peer_name || 'this network'} · ${selectedPeer.remote_chain_id}
+                        </h3>`}
+                        <${FedPermissionsPanel} conn=${selectedPeer}
+                            agentReview=${agentReview?.chain === selectedPeer.remote_chain_id && agentReview.operator === selectedPeer.peer_agent_id ? agentReview : null}
+                            pauseReceipt=${pauseReceipt} incomingReview=${target?.id === selectedPeer.remote_chain_id && !reviewMissing && target.incoming} reviewTopic=${target?.id === selectedPeer.remote_chain_id && !reviewMissing ? target.topic : null} localName=${localName} connectionStatus=${selectedPeerStatus} revokeBusy=${busyChain === selectedPeer.remote_chain_id} onRevoke=${() => revoke(selectedPeer)}
+                            onVisibility=${policy => setFedSummaries(prev => ({ ...prev, [selectedPeer.remote_chain_id]: policy }))} />
+                    </div>
+                </div>
+            ` : (fedOn && !warming && showConnect) ? html`
+                <div class="fed-stage-scroll">
+                    ${onboardingSection}
+                </div>
+            ` : (stageView === 'groups' && fedOn) ? html`
+                <div class="fed-stage-scroll">
+                    <${SharingSyncGroupsPanel} connections=${liveConns} reachability=${connectionReachability} />
+                </div>
+            ` : (fedOn && !warming && liveConns.length === 0) ? html`
+                <div class="fed-stage-scroll">
+                    ${onboardingSection}
+                </div>
+            ` : liveConns.length > 0 ? html`
+                <div class="fed-stage-connectome">
+                    <${FederationConnectome} Tour=${ExplorerTour} Evidence=${Evidence} LocalMessages=${LocalAgentMessages} sse=${sse}
+                        connections=${liveConns} visibilityRules=${fedSummaries} statuses=${connectionReachability} localChain=${localChain} localName=${localName}
+                        enabled=${fedOn === true} busyChain=${busyChain} onPause=${pause} onRevoke=${revoke}
+                        onManage=${(conn, review) => {
+                            const chain = conn.remote_chain_id;
+                            setAgentReview(review ? { ...review, chain, operator: conn.peer_agent_id } : null);
+                            setShowConnect(false);
+                            setOpenChain(chain);
+                            requestAnimationFrame(() => {
+                                const panel = document.getElementById(`fed-connection-${chain}`);
+                                if (review && panel?.querySelector('.fed-agent-review')) return;
+                                panel?.focus({ preventScroll: true });
+                            });
+                        }} />
+                </div>
+            ` : html`
+                <div class="fed-stage-scroll">
+                    ${fedOn === false && html`<div class="fed-off-note muted">Federation is off, so connecting or hosting a separate SAGE connection is unavailable. You can still join this computer to another SAGE network with a pairing code.</div>`}
+                    ${conns && liveConns.length === 0 && html`
+                        <${EmptyState} icon="federation"
+                            headline="Your federation starts here"
+                            hint=${fedOn
+                                ? "Connect another SAGE to discover its agents and collaborate across computers. Choose memory access after connecting."
+                                : "Turn federation on in the sidebar to connect another SAGE and discover its agents."}
+                            actionLabel=${fedOn ? 'Use a connection code' : null}
+                            onAction=${fedOn ? (() => setMode('guest')) : null} />
+                    `}
+                </div>
+            `}
+        </section>
         ${!onJoinNetwork && showJoinNetwork && html`<${NetworkJoinGuestPanel} onClose=${() => setShowJoinNetwork(false)} />`}
     </div>`;
 }

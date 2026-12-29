@@ -1,4 +1,4 @@
-<!-- Reconciled through SAGE v12.0.0-rc.5. Cite file:line when behavior is non-obvious. -->
+<!-- Reconciled through SAGE v12.0.0-rc.6. Cite file:line when behavior is non-obvious. -->
 
 # SAGE Local Engines and First-Run Setup Reference (v11)
 
@@ -342,7 +342,7 @@ To turn the four exact files for the host architecture into a transferable pack,
 run:
 
 ```sh
-scripts/package-macos-offline-pack.sh v12.0.0-rc.5 /path/to/four-artifacts /path/to/output
+scripts/package-macos-offline-pack.sh v12.0.0-rc.6 /path/to/four-artifacts /path/to/output
 ```
 
 The v12 builder supports Apple Silicon `arm64` only and rejects `x86_64` or a
@@ -365,8 +365,8 @@ provisioning constants. To verify a transferred archive before use, without
 extracting it:
 
 ```sh
-scripts/verify-macos-offline-pack.sh v12.0.0-rc.5 arm64 \
-  /path/to/SAGE-Offline-Model-Pack-v12.0.0-rc.5-macOS-arm64.tar.gz
+scripts/verify-macos-offline-pack.sh v12.0.0-rc.6 arm64 \
+  /path/to/SAGE-Offline-Model-Pack-v12.0.0-rc.6-macOS-arm64.tar.gz
 ```
 
 The v12 verifier accepts `arm64` only and rejects `x86_64`. It checks the

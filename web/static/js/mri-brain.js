@@ -134,7 +134,7 @@ function makeFocusRingTexture() {
 // so light mode switches to normal blending with a near-black wire color AND a much
 // higher effective opacity (mriHullOpacity) so the dense wireframe actually reads.
 function mriIsLight(){ try { return document.documentElement.getAttribute('data-theme') === 'light'; } catch(e){ return false; } }
-function mriBgColor(){ return mriIsLight() ? '#eef2f7' : '#040406'; }
+function mriBgColor(){ return mriIsLight() ? '#f4f4f6' : '#020203'; }
 function mriWireColor(){ return mriIsLight() ? 0x24406e : 0x4aa3ff; }
 function mriWireBlend(){ return mriIsLight() ? THREE.NormalBlending : THREE.AdditiveBlending; }
 // Light mode writes depth so the FRONT shell occludes the back layers — no
@@ -145,10 +145,10 @@ function mriDepthWrite(){ return mriIsLight(); }
 function mriHullOpacity(o){ return mriIsLight() ? Math.min(0.4, 0.24 + o * 0.16) : o; }
 
 const STYLE = `
-.mrib{position:absolute;inset:0;overflow:hidden;background:radial-gradient(1200px 800px at 70% 18%,#08090c 0%,#040406 60%);
-  font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;color:#d8e6f8}
+.mrib{position:absolute;inset:0;overflow:hidden;background:radial-gradient(1200px 800px at 70% 18%,#18181b 0%,#111113 65%);
+  font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;color:#f2f2f5}
 .mrib-graph{position:absolute;inset:0}
-.mrib .panel{position:absolute;background:rgba(16,20,28,.76);border:1px solid rgba(255,255,255,.12);border-radius:12px;backdrop-filter:blur(16px) saturate(160%);box-shadow:0 8px 32px rgba(0,0,0,.45);z-index:5}
+.mrib .panel{position:absolute;background:rgba(24,24,27,.74);border:1px solid rgba(255,255,255,.10);border-radius:12px;backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);box-shadow:0 8px 28px rgba(0,0,0,.38);z-index:5}
 .mrib .legend{top:16px;right:16px;width:max-content;padding:13px 15px;max-height:90%;overflow:auto;resize:vertical;min-width:240px;max-width:600px;min-height:150px}
 .mrib .legend.collapsed .lg-detail{display:none}
 .mrib .legend.collapsed{max-height:70%}
@@ -165,61 +165,55 @@ const STYLE = `
 .mrib .legend .seg{margin:11px 0 3px;color:#9fb6d8;font-size:10px;letter-spacing:1.5px;text-transform:uppercase}
 .mrib .dot{width:12px;height:12px;border-radius:50%;display:inline-block}
 .mrib .bar{width:16px;height:3px;border-radius:2px;display:inline-block}
-.mrib .hud{bottom:16px;left:16px;padding:10px 14px;display:flex;gap:14px;align-items:center;max-width:calc(100% - 32px);box-sizing:border-box;overflow-x:auto;border-radius:14px}
+.mrib .hud{bottom:16px;left:16px;padding:7px 12px;display:flex;gap:11px;align-items:center;max-width:calc(100% - 32px);box-sizing:border-box;overflow-x:auto;border-radius:12px;-webkit-user-select:none;user-select:none}
 .mrib .hud > *{flex:none;white-space:nowrap}
-.mrib .hud-live{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;background:rgba(57,208,255,.10);border:1px solid rgba(57,208,255,.24);font-size:11px;font-weight:500;color:#bce8ff;transition:border-color .25s ease,background .25s ease,color .25s ease}
-.mrib .hud-live-dot{width:7px;height:7px;border-radius:50%;background:#5ee2a0;box-shadow:0 0 8px rgba(94,226,160,.85);transition:transform .2s ease,background .2s ease,box-shadow .2s ease}
-.mrib .hud-live.firing{background:rgba(94,226,160,.16);border-color:rgba(94,226,160,.45);color:#eaf9f2}
-.mrib .hud-live.firing .hud-live-dot{transform:scale(1.35);background:#5ee2a0;box-shadow:0 0 12px #5ee2a0}
-.mrib .hud-live.recall{background:rgba(57,208,255,.18);border-color:rgba(57,208,255,.5);color:#e6f7ff}
-.mrib .hud-live.recall .hud-live-dot{transform:scale(1.35);background:#39d0ff;box-shadow:0 0 12px #39d0ff}
-.mrib .hud-live.message{background:rgba(192,139,255,.18);border-color:rgba(192,139,255,.5);color:#f3eaff}
-.mrib .hud-live.message .hud-live-dot{transform:scale(1.35);background:#c08bff;box-shadow:0 0 12px #c08bff}
-.mrib .hud-live.offline{background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.10);color:#7f93b5}
-.mrib .hud-live.offline .hud-live-dot{background:#6d7f9c;box-shadow:none}
-:root[data-theme="light"] .mrib .hud-live{background:rgba(14,116,144,.08);border-color:rgba(14,116,144,.22);color:#0f4c5c}
-:root[data-theme="light"] .mrib .hud-live.firing{background:rgba(16,185,129,.14);border-color:rgba(16,185,129,.42);color:#065f46}
-:root[data-theme="light"] .mrib .hud-live.offline{background:rgba(15,23,42,.05);border-color:rgba(15,23,42,.12);color:#64748b}
-.mrib .explore .ex-inspect{cursor:pointer;color:#dff6ff;background:rgba(57,208,255,.14);font:inherit;font-size:11px;font-weight:500;border:1px solid rgba(57,208,255,.35);border-radius:8px;padding:4px 10px;white-space:nowrap}
-.mrib .explore .ex-inspect:hover{background:rgba(57,208,255,.24)}
-:root[data-theme="light"] .mrib .explore .ex-inspect{color:#0e7490;background:rgba(14,116,144,.10);border-color:rgba(14,116,144,.32)}
-.mrib .hud .n{color:#f0f6ff;font-size:16px;font-weight:650;font-variant-numeric:tabular-nums}
-.mrib .mode-switcher{position:absolute;top:16px;left:50%;transform:translateX(-50%);z-index:7;display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:rgba(14,18,28,.76);border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(20px) saturate(170%);-webkit-backdrop-filter:blur(20px) saturate(170%);box-shadow:0 8px 28px rgba(0,0,0,.38)}
-.mrib .mode-switcher button{cursor:pointer;border:0;border-radius:999px;padding:6px 15px;background:transparent;color:#9fb6d8;font:500 12.5px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;transition:background .18s ease,color .18s ease,box-shadow .18s ease}
-.mrib .mode-switcher button:hover{color:#eef6ff}
-.mrib .mode-switcher button[aria-pressed="true"]{background:rgba(57,208,255,.18);color:#f4fbff;box-shadow:inset 0 0 0 1px rgba(57,208,255,.42)}
-.mrib .mode-switcher button:focus-visible{outline:2px solid #39d0ff;outline-offset:2px}
-:root[data-theme="light"] .mrib .mode-switcher{background:rgba(255,255,255,.82);border-color:rgba(15,23,42,.12);box-shadow:0 8px 24px rgba(15,23,42,.10)}
-:root[data-theme="light"] .mrib .mode-switcher button{color:#475569}
-:root[data-theme="light"] .mrib .mode-switcher button[aria-pressed="true"]{background:rgba(14,116,144,.12);color:#0f172a;box-shadow:inset 0 0 0 1px rgba(14,116,144,.32)}
-.mrib .live-feed{position:absolute;top:16px;right:16px;z-index:6;width:270px;max-width:calc(100% - 32px);padding:9px 12px;border-radius:14px;background:rgba(14,18,28,.70);border:1px solid rgba(255,255,255,.11);backdrop-filter:blur(20px) saturate(165%);-webkit-backdrop-filter:blur(20px) saturate(165%);box-shadow:0 10px 30px rgba(0,0,0,.36);transition:width .2s ease}
-.mrib .live-feed.quiet{width:auto;padding:7px 12px}
-.mrib .live-feed-head{display:flex;align-items:center;gap:7px;font-size:11.5px;font-weight:500;color:#cfe4fa}
-.mrib .live-feed-dot{width:7px;height:7px;border-radius:50%;background:#5ee2a0;box-shadow:0 0 8px rgba(94,226,160,.85);flex:none}
-.mrib .live-feed.offline .live-feed-dot{background:#6d7f9c;box-shadow:none}
+.mrib .hud-stat-tertiary[data-zero="true"]{display:none}
+.mrib .explore .ex-inspect{cursor:pointer;color:#dff6ff;background:rgba(92,174,255,.14);font:inherit;font-size:11px;font-weight:500;border:1px solid rgba(92,174,255,.35);border-radius:8px;padding:4px 10px;white-space:nowrap}
+.mrib .explore .ex-inspect:hover{background:rgba(92,174,255,.24)}
+:root[data-theme="light"] .mrib .explore .ex-inspect{color:#005cc5;background:rgba(0,92,197,.10);border-color:rgba(0,92,197,.32)}
+.mrib .hud .n{color:#f5f5f7;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.15}
+.mrib .mode-switcher{position:absolute;top:14px;left:50%;transform:translateX(-50%);z-index:7;display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:rgba(24,24,27,.74);border:1px solid rgba(255,255,255,.10);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);box-shadow:0 6px 22px rgba(0,0,0,.32)}
+.mrib .mode-switcher button{cursor:pointer;border:0;border-radius:999px;padding:5px 14px;background:transparent;color:#a1a1aa;font:500 12px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;transition:background .16s ease,color .16s ease,box-shadow .16s ease}
+.mrib .mode-switcher button:hover{color:#f5f5f7}
+.mrib .mode-switcher button[aria-pressed="true"]{background:rgba(255,255,255,.13);color:#f5f5f7;box-shadow:inset 0 0 0 0.5px rgba(255,255,255,.16)}
+.mrib .mode-switcher button:focus-visible{outline:2px solid #5caeff;outline-offset:2px}
+:root[data-theme="light"] .mrib .mode-switcher{background:rgba(255,255,255,.86);border-color:rgba(0,0,0,.10);box-shadow:0 6px 20px rgba(0,0,0,.08)}
+:root[data-theme="light"] .mrib .mode-switcher button{color:#5b5b64}
+:root[data-theme="light"] .mrib .mode-switcher button[aria-pressed="true"]{background:rgba(0,0,0,.07);color:#1d1d1f;box-shadow:inset 0 0 0 0.5px rgba(0,0,0,.10)}
+.mrib .live-feed{position:absolute;top:14px;right:16px;z-index:6;width:264px;max-width:calc(100% - 32px);padding:8px 11px;border-radius:12px;background:rgba(24,24,27,.68);border:1px solid rgba(255,255,255,.09);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);box-shadow:0 8px 24px rgba(0,0,0,.32);transition:width .2s ease}
+.mrib .live-feed.quiet{width:auto;padding:5px 10px;border-radius:999px;background:rgba(24,24,27,.55);border-color:rgba(255,255,255,.07);box-shadow:none}
+.mrib .live-feed-head{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:500;color:#b8b8c0}
+.mrib .live-feed-dot{width:6px;height:6px;border-radius:50%;background:#30d158;flex:none}
+.mrib .live-feed.offline .live-feed-dot{background:#71717a}
 .mrib .live-feed-list{display:flex;flex-direction:column;gap:5px;margin-top:8px}
 .mrib .live-feed.quiet .live-feed-list{display:none}
-.mrib .live-feed-item{display:flex;align-items:flex-start;gap:7px;width:100%;text-align:left;padding:6px 8px;border-radius:9px;border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.03);color:#dceaff;font:11.5px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+.mrib .live-feed-item{display:flex;align-items:flex-start;gap:7px;width:100%;text-align:left;padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.035);color:#f2f2f5;font:11.5px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
 .mrib .live-feed-item.clickable{cursor:pointer}
-.mrib .live-feed-item.clickable:hover{background:rgba(57,208,255,.10);border-color:rgba(57,208,255,.28)}
+.mrib .live-feed-item.clickable:hover{background:rgba(92,174,255,.12);border-color:rgba(92,174,255,.28)}
 .mrib .live-feed-glyph{flex:none;font-size:11px;margin-top:1px}
 .mrib .live-feed-body{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mrib .live-feed-sub{display:block;color:#8fa3be;font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-:root[data-theme="light"] .mrib .live-feed{background:rgba(255,255,255,.82);border-color:rgba(15,23,42,.12);box-shadow:0 10px 26px rgba(15,23,42,.10)}
-:root[data-theme="light"] .mrib .live-feed-head{color:#0f172a}
-:root[data-theme="light"] .mrib .live-feed-item{background:rgba(15,23,42,.03);border-color:rgba(15,23,42,.07);color:#1e293b}
-:root[data-theme="light"] .mrib .live-feed-sub{color:#64748b}
+.mrib .live-feed-sub{display:block;color:#9a9aa4;font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:root[data-theme="light"] .mrib .live-feed{background:rgba(255,255,255,.86);border-color:rgba(0,0,0,.10);box-shadow:0 8px 22px rgba(0,0,0,.08)}
+:root[data-theme="light"] .mrib .live-feed.quiet{background:rgba(255,255,255,.76);box-shadow:none}
+:root[data-theme="light"] .mrib .live-feed-head{color:#48484f}
+:root[data-theme="light"] .mrib .live-feed-item{background:rgba(0,0,0,.03);border-color:rgba(0,0,0,.07);color:#1d1d1f}
+:root[data-theme="light"] .mrib .live-feed-sub{color:#5b5b64}
 @media(max-width:960px){.mrib .live-feed{display:none}}
 @media(max-width:780px){.mrib .mode-switcher{display:none}}
+@media(min-width:780.02px){
+  .mrib:not(.with-domain-legend) .hud .b-mode{display:none}
+  .mri-with-notice .mrib:not(.with-domain-legend) .hud .b-mode{display:inline-flex}
+}
 .mri-with-notice .mrib .mode-switcher,.mri-with-notice .mrib .live-feed{display:none}
-.mrib .hud .l{color:#8fa3be;font-size:10px;letter-spacing:.6px;text-transform:uppercase}
-.mrib .hud .btn{cursor:pointer;color:#e6f0ff;background:rgba(255,255,255,.06);font:inherit;font-size:12px;font-weight:500;border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:5px 10px;user-select:none}
-.mrib .hud .btn:hover{background:rgba(255,255,255,.12)}
-.mrib .hud .b-mode[aria-pressed="true"]{background:#0e2943;border-color:#39d0ff}
-.mrib .hud .b-typed[aria-pressed="true"]{background:#0e2943;border-color:#39d0ff}
-.mrib .hud .btn:focus-visible,.mrib .lg-toggle:focus-visible{outline:2px solid #39d0ff;outline-offset:2px}
-.mrib .hud .sld{display:flex;align-items:center;gap:7px;color:#5d7395;font-size:10px;letter-spacing:1px;text-transform:uppercase}
-.mrib .hud .sld input{width:84px;accent-color:#39d0ff;cursor:pointer}
+.mrib .hud .l{color:#9a9aa4;font-size:9.5px;letter-spacing:.45px;text-transform:uppercase}
+.mrib .hud .btn{display:inline-flex;align-items:center;gap:5px;cursor:pointer;color:#e5e5ea;background:rgba(255,255,255,.06);font:inherit;font-size:11.5px;font-weight:500;border:1px solid rgba(255,255,255,.10);border-radius:7px;padding:4px 9px;user-select:none;transition:background .14s,border-color .14s,color .14s}
+.mrib .hud .btn svg.hud-ico{width:12px;height:12px;flex:none;opacity:.85}
+.mrib .hud .btn:hover{background:rgba(255,255,255,.11);color:#ffffff}
+.mrib .hud .b-mode[aria-pressed="true"]{background:rgba(92,174,255,.18);border-color:#5caeff}
+.mrib .hud .b-typed[aria-pressed="true"]{background:rgba(92,174,255,.18);border-color:#5caeff;color:#f5f5f7}
+.mrib .hud .btn:focus-visible,.mrib .lg-toggle:focus-visible{outline:2px solid #5caeff;outline-offset:2px}
+.mrib .hud .sld{display:flex;align-items:center;gap:7px;color:#9a9aa4;font-size:10px;letter-spacing:.6px;text-transform:uppercase}
+.mrib .hud .sld input{width:78px;accent-color:#5caeff;cursor:pointer}
 .mrib .scan{position:absolute;top:16px;left:16px;padding:10px 14px}
 .mrib .scan b{color:#eaf4ff;font-size:14px;letter-spacing:.5px}
 .mrib .scan .s{color:#39d0ff;font-size:11px;letter-spacing:2px;margin-top:4px}
@@ -246,7 +240,7 @@ const STYLE = `
 .mrib .ai-connections{display:grid;gap:6px}.mrib .ai-connection{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 8px;text-align:left;padding:8px;border:1px solid #15233b;border-radius:8px;background:rgba(14,27,48,.48);color:#dceaff;cursor:pointer;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}.mrib .ai-connection:hover,.mrib .ai-connection.selected{background:#0e2943;border-color:#39d0ff}.mrib .ai-connection .peer{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}.mrib .ai-connection .counts{color:#aecbf0;white-space:nowrap}.mrib .ai-connection .last{grid-column:1/-1;color:#5d7395;font-size:10px}.mrib .ai-connections-empty{color:#5d7395;font-size:11px}
 .mrib .ai-selected[hidden]{display:none}
 .mrib .agent-inspector :is(button,select):focus-visible{outline:2px solid #39d0ff;outline-offset:2px}
-.mrib .flag{position:absolute;bottom:16px;right:16px;color:#3a4a66;font-size:10px;letter-spacing:1px}
+.mrib .flag{position:absolute;bottom:16px;right:16px;font-size:10.5px;letter-spacing:.02em}
 @media(max-width:1100px){
   .mrib .hud{gap:8px;padding:8px;flex-wrap:wrap;max-height:32%;overflow-y:auto}
   .mrib .hud .btn{padding:6px 8px}
@@ -296,27 +290,28 @@ const STYLE = `
 .mrib .scene-nav-info,
 .mrib .explore .ex-col-n,.mrib .explore .ex-m,
 .mrib .explore .ex-cc,.mrib .explore .ex-empty,
-.mrib .explore .ex-empty-big{color:#8b95a5}
+.mrib .explore .ex-empty-big{color:#9a9aa4}
 .mrib .scene-nav-info{opacity:1}
 
 /* Light theme: the 3D canvas is transparent (#05070d00), so lightening the .mrib
    container background lets the light page show through the brain; the chrome
    (panels/legend/HUD/explore) is re-tinted for light. The brain wireframe + node
    colors are left as-is. */
-:root[data-theme="light"] .mrib{background:radial-gradient(1200px 800px at 70% 18%,#ffffff 0%,#e9eef4 62%);color:#334155}
-:root[data-theme="light"] .mrib .panel{background:rgba(255,255,255,.9);border-color:#dbe3ec;box-shadow:0 8px 32px rgba(15,23,42,.12)}
+:root[data-theme="light"] .mrib{background:radial-gradient(1200px 800px at 70% 18%,#ffffff 0%,#f2f2f5 65%);color:#1d1d1f}
+:root[data-theme="light"] .mrib .panel{background:rgba(255,255,255,.86);border-color:rgba(0,0,0,.10);box-shadow:0 8px 26px rgba(0,0,0,.10)}
 :root[data-theme="light"] .mrib .legend h4,
 :root[data-theme="light"] .mrib .lg-toggle,
 :root[data-theme="light"] .mrib .scan .s,
 :root[data-theme="light"] .mrib .hud .btn,
 :root[data-theme="light"] .mrib .explore .ex-title,
-:root[data-theme="light"] .mrib .explore .ex-back{color:#0e7490;border-color:#cbd5e1}
+:root[data-theme="light"] .mrib .explore .ex-back{color:#1d1d1f;border-color:rgba(0,0,0,.12)}
+:root[data-theme="light"] .mrib .hud .btn{background:rgba(0,0,0,.04)}
 :root[data-theme="light"] .mrib .lg-toggle:hover,
 :root[data-theme="light"] .mrib .hud .btn:hover,
 :root[data-theme="light"] .mrib .explore .ex-back:hover,
-:root[data-theme="light"] .mrib .explore .ex-font button:hover:not(:disabled){background:#e9eef4;color:#0e7490}
-:root[data-theme="light"] .mrib .hud .b-mode[aria-pressed="true"]{background:#dff5fb;border-color:#0e7490}
-:root[data-theme="light"] .mrib .hud .b-typed[aria-pressed="true"]{background:#dff5fb;border-color:#0e7490}
+:root[data-theme="light"] .mrib .explore .ex-font button:hover:not(:disabled){background:rgba(0,0,0,.08);color:#005cc5}
+:root[data-theme="light"] .mrib .hud .b-mode[aria-pressed="true"]{background:rgba(0,92,197,.12);border-color:#005cc5}
+:root[data-theme="light"] .mrib .hud .b-typed[aria-pressed="true"]{background:rgba(0,92,197,.12);border-color:#005cc5;color:#005cc5}
 :root[data-theme="light"] .mrib .legend .cls,
 :root[data-theme="light"] .mrib .legend .row .t span,
 :root[data-theme="light"] .mrib .lobes .more,
@@ -343,8 +338,7 @@ const STYLE = `
 :root[data-theme="light"] .mrib .explore .ex-col{background:rgba(255,255,255,.6);border-color:#e2e8f0}
 :root[data-theme="light"] .mrib .explore .ex-card{background:rgba(240,244,249,.7)}
 :root[data-theme="light"] .mrib .explore .ex-card:hover{background:#e9eef4;border-color:#cbd5e1}
-:root[data-theme="light"] .mrib .flag{color:#94a3b8}
-:root[data-theme="light"] .mrib .hud .sld input{accent-color:#0891b2}
+:root[data-theme="light"] .mrib .hud .sld input{accent-color:#005cc5}
 :root[data-theme="light"] .mrib .lobes .more,
 :root[data-theme="light"] .mrib .legend .cls,
 :root[data-theme="light"] .mrib .legend .row .t span,
@@ -484,14 +478,13 @@ export function mountMriBrain(container, opts = {}) {
       <div class="lg-detail"><div class="seg">Connectome — typed links</div><div class="linktypes"></div></div>
     </div>` : ''}
     <div class="panel hud">
-      ${opts.sse ? '<div class="hud-live" role="status" aria-live="off"><span class="hud-live-dot" aria-hidden="true"></span><span class="hud-live-text">Live</span></div>' : ''}
       <div><div class="n nn">0</div><div class="l">memories</div></div>
       <div><div class="n ne">0</div><div class="l">synapses</div></div>
-      <div><div class="n nc">0</div><div class="l">consolidated</div></div>
-      <button type="button" class="btn b-rot">⏸ pause</button>
-      <button type="button" class="btn b-flow">⚡ flow: on</button>
-      <button type="button" class="btn b-typed" aria-pressed="false" title="Show typed reasoning links only, hiding domain and lineage edges">◈ links: <span class="b-typed-state">all</span><span class="sr-only"> — show typed reasoning links only, hiding domain and lineage edges</span></button>
-      ${allowConnectome ? '<button type="button" class="btn b-mode" aria-label="Connectome view" aria-pressed="false">◉ connectome</button>' : ''}
+      <div class="hud-stat-tertiary" data-zero="true"><div class="n nc">0</div><div class="l">consolidated</div></div>
+      <button type="button" class="btn b-rot"><svg class="hud-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><g class="ico-pause"><rect x="3.5" y="3" width="3" height="10" rx="0.8"/><rect x="9.5" y="3" width="3" height="10" rx="0.8"/></g><polygon class="ico-play" points="4.5,2.5 13,8 4.5,13.5" style="display:none"/></svg><span class="btn-label">Pause</span></button>
+      <button type="button" class="btn b-flow"><svg class="hud-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8h10M9 4.5L12.5 8 9 11.5"/></svg><span class="btn-label">Flow: on</span></button>
+      <button type="button" class="btn b-typed" aria-pressed="false" title="Show typed reasoning links only, hiding domain and lineage edges"><svg class="hud-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="4" cy="8" r="2"/><circle cx="12" cy="4.5" r="2"/><circle cx="12" cy="11.5" r="2"/><path d="M5.8 7.2l4.4-2M5.8 8.8l4.4 2"/></svg><span>Links: <span class="b-typed-state">all</span></span><span class="sr-only"> — show typed reasoning links only, hiding domain and lineage edges</span></button>
+      ${allowConnectome ? '<button type="button" class="btn b-mode" aria-label="Connectome view" aria-pressed="false">Connectome</button>' : ''}
       <label class="sld">skull <input class="b-op" type="range" min="0" max="60" value="8"></label>
     </div>
     <div class="agent-browser" aria-hidden="true"><div class="agent-browser-hint">Click a neuron for details, or choose a connected visible agent</div><select class="ai-select" aria-label="Browse connected visible agents"><option value="">Connected visible agents…</option></select></div>
@@ -868,8 +861,20 @@ export function mountMriBrain(container, opts = {}) {
   let reduceMotion = !!(motionMedia && motionMedia.matches);
   let Graph = null, controls = null, disposed = false, flow = !reduceMotion, scanning = !reduceMotion, typedOnly = false;
   function syncMotionButtons(){
-    const rot = $('.b-rot'); if (rot) rot.textContent = scanning ? '⏸ pause' : '▶ scan';
-    const flw = $('.b-flow'); if (flw) flw.textContent = flow ? '⚡ flow: on' : '⚡ flow: off';
+    const rot = $('.b-rot');
+    if (rot) {
+      const lbl = rot.querySelector?.('.btn-label') || rot;
+      lbl.textContent = scanning ? 'Pause' : 'Scan';
+      const icoPause = rot.querySelector?.('.ico-pause');
+      const icoPlay = rot.querySelector?.('.ico-play');
+      if (icoPause) icoPause.style.display = scanning ? '' : 'none';
+      if (icoPlay) icoPlay.style.display = scanning ? 'none' : '';
+    }
+    const flw = $('.b-flow');
+    if (flw) {
+      const lbl = flw.querySelector?.('.btn-label') || flw;
+      lbl.textContent = flow ? 'Flow: on' : 'Flow: off';
+    }
   }
   syncMotionButtons();
   let graphPointerDown = null;
@@ -1127,7 +1132,6 @@ export function mountMriBrain(container, opts = {}) {
   let ssePulseActive = [];
   let ssePulseRaf = 0;
   let hullBreathStart = 0;
-  let sseHudTimer = null;
   let sseFeedPruneTimer = null;
   let sseFeedItems = [];
   let sseFallbackIdx = 0;
@@ -1175,26 +1179,6 @@ export function mountMriBrain(container, opts = {}) {
     sseFeedItems.unshift({ ...entry, at: Date.now() });
     sseFeedItems = sseFeedItems.slice(0, 3);
     renderLiveFeed();
-  }
-
-  function setHudLive(label, tone = '') {
-    const pill = $('.hud-live');
-    if (!pill) return;
-    const text = pill.querySelector('.hud-live-text');
-    if (text) text.textContent = label;
-    pill.classList.remove('firing', 'recall', 'message', 'offline');
-    if (tone) pill.classList.add(tone);
-    clearTimeout(sseHudTimer);
-    if (tone && tone !== 'offline') {
-      sseHudTimer = setTimeout(() => {
-        if (disposed) return;
-        const p = $('.hud-live');
-        if (!p) return;
-        p.classList.remove('firing', 'recall', 'message');
-        const t = p.querySelector('.hud-live-text');
-        if (t && opts.sse?.connected !== false) t.textContent = 'Live';
-      }, 2600);
-    }
   }
 
   function ensurePulseSprites() {
@@ -1294,7 +1278,6 @@ export function mountMriBrain(container, opts = {}) {
     if (kind === 'block' || kind === 'consensus') {
       const height = payload?.data?.height || payload?.height;
       const txs = Number(payload?.data?.txs ?? payload?.data?.num_txs ?? 0);
-      setHudLive(height ? `Block #${height}` : 'Block minted', 'firing');
       if (txs > 0 || sseFeedItems.length > 0) {
         pushLiveFeed({
           dedupeKey: 'block',
@@ -1312,13 +1295,6 @@ export function mountMriBrain(container, opts = {}) {
     }
     const isRecall = kind === 'recall' || kind === 'search' || kind === 'hybrid';
     const isMessage = kind === 'pipeline_send' || kind === 'pipeline_complete' || kind === 'connectome' || kind === 'agent';
-    const label = isRecall ? 'Recalling…'
-      : isMessage ? (kind === 'agent' ? 'Agent joined' : 'Agent traffic')
-      : kind === 'task' ? 'Task updated'
-      : kind === 'import' ? 'Importing…'
-      : 'Memory committed';
-    const tone = isRecall ? 'recall' : isMessage ? 'message' : 'firing';
-    setHudLive(label, tone);
     const domain = payload?.domain || '';
     const memoryId = payload?.memory_id || payload?.id || '';
     pushLiveFeed({
@@ -1386,18 +1362,23 @@ export function mountMriBrain(container, opts = {}) {
   }
 
   function refreshCounts(d){
+    const tertiary = $('.hud-stat-tertiary');
     if (mode==='connectome') {
       // neurons / synapses / hubs (busiest half of the traffic distribution).
       $('.nn').textContent = fmtN(d.nodes.length);
       $('.ne').textContent = fmtN(d.links.length);
-      $('.nc').textContent = fmtN(d.nodes.filter(n=>(n._deg||0)>=0.5).length);
+      const hubs = d.nodes.filter(n=>(n._deg||0)>=0.5).length;
+      $('.nc').textContent = fmtN(hubs);
+      if (tertiary) tertiary.dataset.zero = hubs === 0 ? 'true' : 'false';
       $('.flag').textContent = d.nodes.length ? '' : (d.live === false ? 'no live data' : 'no agents registered yet');
       return;
     }
     // .nn shows the TRUE total (operator view), not just the rendered sample.
     $('.nn').textContent = fmtN(d.total && d.total > d.nodes.length ? d.total : d.nodes.length);
     $('.ne').textContent = fmtN(d.links.length);
-    $('.nc').textContent = fmtN(d.nodes.filter(n=>(n.corroboration_count||0)>=4 && n.status==='committed').length);
+    const consolidated = d.nodes.filter(n=>(n.corroboration_count||0)>=4 && n.status==='committed').length;
+    $('.nc').textContent = fmtN(consolidated);
+    if (tertiary) tertiary.dataset.zero = consolidated === 0 ? 'true' : 'false';
     const dom = currentDomain && d.domainCounts && d.domainCounts[currentDomain];
     if (currentDomain) {
       $('.flag').textContent = `${currentDomain} · showing ${d.nodes.length}${dom?` of ${fmtN(dom)}`:''}`;
@@ -1908,6 +1889,7 @@ export function mountMriBrain(container, opts = {}) {
     watchGraph();
 
     Graph.backgroundColor(mriBgColor())
+      .showNavInfo(false)
       .nodeId('id').nodeLabel(()=>'' )
       .nodeVal(nodeVal).nodeColor(nodeColorRGBA).nodeRelSize(2.4).nodeResolution(10).nodeOpacity(0.9)
       .linkColor(linkColorFor)
@@ -2085,10 +2067,8 @@ export function mountMriBrain(container, opts = {}) {
     // so existing nodes keep their exact spot and new memories land in place; no
     // re-heat, no reshuffle, no per-node position bookkeeping.
     if (opts.sse && typeof opts.sse.on === 'function') {
-      setHudLive(opts.sse.connected === false ? 'Reconnecting…' : 'Live', opts.sse.connected === false ? 'offline' : '');
       renderLiveFeed();
-      subs.push(opts.sse.on('connection', ({ connected }) => {
-        setHudLive(connected ? 'Live' : 'Offline', connected ? '' : 'offline');
+      subs.push(opts.sse.on('connection', () => {
         renderLiveFeed();
       }));
       // A busy agent can commit every second. Wait for a short quiet window and
@@ -2283,7 +2263,7 @@ export function mountMriBrain(container, opts = {}) {
     hideTip();
     const btn=$('.b-mode');
     if(btn) {
-      btn.textContent = '◉ connectome';
+      btn.textContent = 'Connectome';
       btn.setAttribute('aria-label', 'Connectome view');
       btn.setAttribute('aria-pressed', connectome ? 'true' : 'false');
     }
@@ -2336,8 +2316,8 @@ export function mountMriBrain(container, opts = {}) {
     else acquireInitialGraph();
   }
 
-  $('.b-rot').onclick=function(){ scanning=!scanning; if(controls) controls.autoRotate=scanning; this.textContent=scanning?'⏸ pause':'▶ scan'; };
-  $('.b-flow').onclick=function(){ flow=!flow; if(Graph) Graph.linkDirectionalParticles(linkParticlesFor); this.textContent=flow?'⚡ flow: on':'⚡ flow: off'; };
+  $('.b-rot').onclick=function(){ scanning=!scanning; if(controls) controls.autoRotate=scanning; syncMotionButtons(); };
+  $('.b-flow').onclick=function(){ flow=!flow; if(Graph) Graph.linkDirectionalParticles(linkParticlesFor); syncMotionButtons(); };
   $('.b-typed').onclick=function(){
     typedOnly=!typedOnly;
     this.setAttribute('aria-pressed', typedOnly?'true':'false');
@@ -2378,7 +2358,6 @@ export function mountMriBrain(container, opts = {}) {
     clearTimeout(birthDecayTimer);
     clearInterval(dormancyTimer);
     clearTimeout(deepLinkTimer);
-    clearTimeout(sseHudTimer);
     clearTimeout(sseFeedPruneTimer);
     cancelAnimationFrame(ssePulseRaf);
     ssePulseRaf = 0;

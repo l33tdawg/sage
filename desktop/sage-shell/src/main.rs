@@ -350,12 +350,18 @@ fn build_dashboard(
             eprintln!("{}", webview_network::ACTIVE_LOG_MARKER);
         }
         eprintln!("{}", webview_network::CONTENT_RULE_ACTIVE_LOG_MARKER);
+        const MACOS_OVERLAY_INIT_SCRIPT: &str = r#"(function(){
+            var mark = function(){ if (document.documentElement) document.documentElement.classList.add('sage-native-macos'); };
+            mark();
+            if (!document.documentElement) document.addEventListener('DOMContentLoaded', mark, { once: true });
+        })();"#;
         tauri::WebviewBuilder::new("main", url)
             .with_webview_configuration(confinement.configuration)
             .auto_resize()
             .focused(false)
             .use_https_scheme(true)
             .devtools(cfg!(debug_assertions))
+            .initialization_script(MACOS_OVERLAY_INIT_SCRIPT)
     };
     let window = window
         .on_navigation(move |url| navigation_allowed(url, &nav_session))

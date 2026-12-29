@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/macOS-schema.json",
+  "identifier": "macos-titlebar",
+  "description": "macOS Overlay titlebar drag and double-click zoom only. No filesystem, process, or other native authority.",
+  "platforms": ["macOS"],
+  "windows": ["main"],
+  "local": true,
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*",
+      "http://localhost:*"
+    ]
+  },
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize"
+  ]
+}
