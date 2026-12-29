@@ -81,7 +81,7 @@ impl std::fmt::Display for StatusError {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub fn status(sage_home: &std::path::Path) -> Result<(Status, Option<u32>), StatusError> {
     status_for_bundle(sage_home, false)
 }
