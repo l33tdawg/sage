@@ -990,7 +990,7 @@ footer a:hover { text-decoration: underline; }
       </div>
       <div class="brand-release">
         <div class="cta-meta">
-          <span class="cta-version">Latest <strong id="latest-version" data-sage-version>v11.26.8</strong> &middot; signed assets</span>
+          <span class="cta-version">Latest <strong id="latest-version" data-sage-version>v11.26.10</strong> &middot; signed assets</span>
           <span class="cta-count" id="minds-freed"><strong id="download-count" data-count="31960" data-updated-at="2026-12-28T00:41:08.509Z">31,960</strong><span>package downloads</span></span>
         </div>
         <div class="download-badges">
@@ -1153,15 +1153,15 @@ footer a:hover { text-decoration: underline; }
       </div>
 
       <!-- What's New -->
-      <details class="whats-new reveal brand-release-notes" data-release-notes-version="v11.26.8">
-        <summary>Release notes: changes introduced in <span id="whats-new-version" data-sage-version>v11.26.8</span></summary>
+      <details class="whats-new reveal brand-release-notes" data-release-notes-version="v11.26.10">
+        <summary>Release notes: changes introduced in <span id="whats-new-version" data-sage-version>v11.26.10</span></summary>
         <div class="release-notes-body">
-        <p style="opacity:0.85;margin:0 0 24px 0;">v11.26.8 refreshes SAGE's Go networking and crypto dependencies, CI actions, and Playwright test tooling, and publishes the open-access edition of <em>Between Sessions</em>. SAGE protocol and consensus behavior are unchanged. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.26.8" style="color:var(--accent);">Read the v11.26.8 release notes &rarr;</a></p>
+        <p style="opacity:0.85;margin:0 0 24px 0;">v11.26.10 fixes an encrypted GUI FTS startup deadlock, adds macOS v12 upgrade readiness guidance, and carries forward the v11.26.9 security hardening and app-v23 identity continuity fixes. SAGE protocol and consensus behavior remain on app-v30 with no chain reset. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.26.10" style="color:var(--accent);">Read the v11.26.10 release notes &rarr;</a></p>
         <div class="new-features">
-          <div class="new-feature"><div class="new-feature-dot" style="background:var(--accent);"></div><div><h4>Fresh Go networking</h4><p><code>go-libp2p</code> 0.54.0 lands in both the root SAGE module and <code>natter</code>.</p></div></div>
-          <div class="new-feature"><div class="new-feature-dot" style="background:var(--ember);"></div><div><h4>Refreshed dependencies</h4><p><code>x/crypto</code> 0.62.0, <code>klauspost/compress</code> 1.21.0, <code>quic-go</code> 0.66.0, and <code>webtransport-go</code> 0.14.0.</p></div></div>
-          <div class="new-feature"><div class="new-feature-dot" style="background:#f87171;"></div><div><h4>CI tooling updates</h4><p><code>golangci-lint-action</code> moves to 10.0.0, <code>rust-cache</code> is refreshed, and Playwright moves to 1.66.1.</p></div></div>
-          <div class="new-feature"><div class="new-feature-dot" style="background:#2dd4bf;"></div><div><h4>Open-access book</h4><p><em>Between Sessions</em> is now available as PDF and EPUB in the repository's <code>book/</code> directory.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:var(--accent);"></div><div><h4>Encrypted GUI startup fix</h4><p>Resolves an encrypted-vault FTS initialization deadlock on GUI startup so encrypted nodes unlock cleanly.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:var(--ember);"></div><div><h4>v11.26.9 security hardening</h4><p>Enforces strict CSP, loopback-only unencrypted health disclosure, popup allowlists, private macOS IPC, and <code>/v1/mcp-config</code> guards.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:#f87171;"></div><div><h4>App-v23 identity continuity</h4><p>Honest historical-author presentation and retirement-safe key rotation / handover controls in CEREBRUM.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:#2dd4bf;"></div><div><h4>macOS v12 upgrade guidance</h4><p>Documents the in-place upgrade path from v11 to the upcoming native macOS v12 release without data loss.</p></div></div>
           <div class="new-feature"><div class="new-feature-dot" style="background:#fbbf24;"></div><div><h4>Stable consensus baseline</h4><p>App-v30 and the consensus state machine are unchanged. No chain reset or data migration is needed.</p></div></div>
         </div>
         </div>
@@ -1239,7 +1239,7 @@ footer a:hover { text-decoration: underline; }
         </div>
           <div class="faq-item">
           <button class="faq-q" type="button" aria-expanded="false"><span class="faq-q-main"><svg class="ico faq-ico" aria-hidden="true"><use href="#i-tag"></use></svg><span>What changed in v11?</span></span><svg class="faq-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-          <div class="faq-a"><p data-release-notes-version="v11.26.8">v11 adds CEREBRUM, guided setup, semantic recall, controlled federation, and in-place upgrades. In v11.26.8, SAGE and <code>natter</code> refresh go-libp2p and supporting Go dependencies, CI actions and Playwright are updated, and the open-access edition of <em>Between Sessions</em> is published in <code>book/</code>. SAGE protocol, consensus behavior, storage, and configuration are unchanged. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.26.8">Read the v11.26.8 release notes</a> for details.</p></div>
+          <div class="faq-a"><p data-release-notes-version="v11.26.10">v11 adds CEREBRUM, guided setup, semantic recall, controlled federation, and in-place upgrades. Through v11.26.10, SAGE adds strict CSP and loopback health hardening, fixes an encrypted GUI FTS startup deadlock, updates app-v23 identity continuity controls, and prepares macOS upgrade guidance for v12. SAGE protocol, consensus behavior, storage, and configuration are unchanged. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.26.10">Read the v11.26.10 release notes</a> for details.</p></div>
         </div>
           <div class="faq-item">
           <button class="faq-q" type="button" aria-expanded="false"><span class="faq-q-main"><svg class="ico faq-ico" aria-hidden="true"><use href="#i-federation"></use></svg><span>What does federation mean?</span></span><svg class="faq-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
