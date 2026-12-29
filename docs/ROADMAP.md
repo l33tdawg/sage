@@ -1,6 +1,6 @@
 # SAGE Roadmap
 
-**Status (2026-12):** **v11.26.9 is the current release.** App-v30 is the
+**Status (2026-12):** **v11.26.10 is the current release.** App-v30 is the
 automatic upgrade ceiling after native arm64, native amd64, mixed-architecture,
 real-process fault, replay, restart, and exact-state state-sync evidence
 passed. App-v31 remains compiled, explicit, and dormant. The Native Shell
@@ -166,7 +166,7 @@ upgrade in place across all future releases. Routine personal-node upgrades
 remain automatic; the exceptional legacy-lineage repair is deliberately an
 explicit, reviewed operator ceremony rather than a silent mutation.
 
-## v11.26.9 release
+## v11.26.10 release
 
 - Harden Go backend, updater, and sidecar boundaries: `os.Root` + real-parent
   symlink extraction confinement, `SAGE_*` env scrubbing on sidecar and updater

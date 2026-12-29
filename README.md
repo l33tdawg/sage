@@ -100,7 +100,7 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.9`.
+Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.10`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -317,9 +317,9 @@ uses re-enrollment; historical memory authorship is preserved.
 ---
 
 <details>
-<summary>Recent release notes (v11.26.9 and earlier)</summary>
+<summary>Recent release notes (v11.26.10 and earlier)</summary>
 
-## What's New in v11.26.9
+## What's New in v11.26.10
 
 This security hardening and CEREBRUM maintenance patch addresses all findings
 from the pre-v12 security audit across the Go backend, CEREBRUM web dashboard,
@@ -356,7 +356,7 @@ UX with immutable memory authorship:
   publishing the GitHub release.
 
 No SAGE protocol, consensus, app-version, database, or configuration migration
-is required. Container: `ghcr.io/l33tdawg/sage:11.26.9`. SDK 11.26.9.
+is required. Container: `ghcr.io/l33tdawg/sage:11.26.10`. SDK 11.26.10.
 
 ## What's New in v11.26.8
 

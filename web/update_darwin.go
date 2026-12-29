@@ -173,6 +173,13 @@ func verifySignedSAGEAppCryptographic(ctx context.Context, appPath string) error
 		!strings.Contains(identity, "TeamIdentifier="+sageSigningTeamID+"\n") {
 		return fmt.Errorf("SAGE.app is not signed by the expected SAGE developer identity")
 	}
+	// Detect the v12 native-shell bundle layout cleanly before probing legacy
+	// v11 leaves so an in-app v11 updater never surfaces a raw lstat error.
+	if _, shellErr := os.Lstat(filepath.Join(appPath, "Contents", "MacOS", "sage-shell")); shellErr == nil {
+		if _, v12DaemonErr := os.Lstat(filepath.Join(appPath, "Contents", "Resources", "binaries", "sage-gui")); v12DaemonErr == nil {
+			return fmt.Errorf("in-app update from SAGE v11 to the v12 native macOS app layout is disabled; fully quit SAGE and install the signed v12 DMG (requires Apple Silicon and macOS 26 or later)")
+		}
+	}
 	// --deep proves that sealed nested code is internally consistent, but it
 	// does not constrain each nested signature to our Developer ID. Verify the
 	// two launchable leaves explicitly so a valid outer bundle cannot smuggle a

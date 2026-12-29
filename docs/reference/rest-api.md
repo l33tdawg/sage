@@ -1,4 +1,4 @@
-<!-- Reconciled through SAGE v11.26.9. Cite file:line when behavior is non-obvious. -->
+<!-- Reconciled through SAGE v11.26.10. Cite file:line when behavior is non-obvious. -->
 
 [Local Secrets and credential checks](secrets.md): share only opaque references. Neither REST nor MCP can resolve them.
 
@@ -3075,7 +3075,7 @@ address resolved from a bounded legacy-status offline cache can be accepted
 locally while the peer is down. Delivery waits for that peer to return and pass
 the fresh live authorization preflight above.
 
-**Size caps → HTTP 413.** `payload` is capped at 256 KiB and `intent` at 8 KiB (`MaxPipeContentBytes`/`MaxPipeIntentBytes`, `internal/store/store.go:850-852`). The REST handler fast-fails an over-cap request with **413** before the store write; the store enforces the same caps at the `InsertPipeline` chokepoint (`internal/store/sqlite.go:6762` declaration, `:6764` payload, `:6767` intent) as defense in depth, mapping `ErrPipePayloadTooLarge`/`ErrPipeIntentTooLarge` (`store.go:877-879`) to 413.
+**Size caps → HTTP 413.** `payload` is capped at 256 KiB and `intent` at 8 KiB (`MaxPipeContentBytes`/`MaxPipeIntentBytes`, `internal/store/store.go:850-852`). The REST handler fast-fails an over-cap request with **413** before the store write; the store enforces the same caps at the `InsertPipeline` chokepoint (`internal/store/sqlite.go:6768` declaration, `:6770` payload, `:6773` intent) as defense in depth, mapping `ErrPipePayloadTooLarge`/`ErrPipeIntentTooLarge` (`store.go:877-879`) to 413.
 
 **Open-message quota → HTTP 429.** A single verified agent identity may hold at most 256 non-terminal (pending or claimed) TTL-bound pipeline rows, while durable canonical Messages have a separate 1,024-row ceiling (`MaxOpenPipesPerAgent`/`MaxOpenDurableMessagesPerAgent`). A durable row is one whose `expires_at` is more than 48 hours after `created_at`, including the canonical 100-year default; the split prevents the legacy transient-pipe cap from permanently wedging a sender whose durable outbox cannot age out. A node caps 10,000 non-terminal rows across all requesters (`MaxOpenPipesGlobal`). Index-backed COUNTs and INSERT run under the same write critical section, so parallel sends cannot race past any cap. Over-quota inserts are rejected as **429** with problem type `https://sage.dev/errors/pipe-quota` (`ErrPipeQuotaPerAgent`/`ErrMessageQuotaPerAgent`/`ErrPipeQuotaGlobal`), keyed on the Ed25519-verified `from_agent`, not the spoofable rate-limit header. Transient-pipe and global quota refusals include `Retry-After: 5`; durable-message exhaustion omits `Retry-After` because waiting alone cannot free it — a recipient must reply or close open work first.
 
@@ -3287,7 +3287,7 @@ the result over the original agreement-bound return route
 | `source_chain_id` | string | for foreign work | Exact local reply-source chain returned as `reply_source_chain_id` by the pipe status preflight; prevents another node relabeling the signed result |
 | `claimant_session_id` | string | for foreign work; recommended for provider-addressed compatibility work | Opaque 1–128-byte session currently holding the claim. A provider-addressed row claimed by an older sessionless caller is fenced as `legacy`, and an omitted result session selects only that exact fence; it cannot bypass a named sibling session. |
 
-`result` is capped at 256 KiB (`MaxPipeContentBytes`, `store.go:804`); an over-cap submission is rejected **HTTP 413**, enforced both at the handler and at the `CompletePipeline` store chokepoint (`sqlite.go:7043`, mapping `ErrPipeResultTooLarge` at `:6927-6928`).
+`result` is capped at 256 KiB (`MaxPipeContentBytes`, `store.go:804`); an over-cap submission is rejected **HTTP 413**, enforced both at the handler and at the `CompletePipeline` store chokepoint (`sqlite.go:7049`, mapping `ErrPipeResultTooLarge` at `:6927-6928`).
 
 **Response** (HTTP 200):
 `{"status":"completed","journal_id":"<memory_id or empty>","journaled":true|false}`.

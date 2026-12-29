@@ -1746,8 +1746,9 @@ func (s *SQLiteStore) InsertMemory(ctx context.Context, record *memory.MemoryRec
 	}
 
 	// Sync FTS5 index with plaintext content for full-text search.
-	// Skip when vault is active to avoid storing plaintext in a secondary table.
-	if s.vault.Load() == nil {
+	// Skip when vault is active or expected (locked at boot) to avoid storing
+	// plaintext or ciphertext in the FTS table.
+	if s.vault.Load() == nil && !s.vaultExpected.Load() {
 		_, _ = s.writeExecContext(ctx, `DELETE FROM memories_fts WHERE memory_id = ?`, record.MemoryID)
 		_, _ = s.writeExecContext(ctx, `INSERT INTO memories_fts(memory_id, content, domain_tag) VALUES (?, ?, ?)`,
 			record.MemoryID, record.Content, record.DomainTag)
@@ -2341,7 +2342,7 @@ func (s *SQLiteStore) QuerySimilar(ctx context.Context, embedding []float32, opt
 // SearchByText performs full-text search using FTS5 with BM25 ranking.
 // Falls back gracefully when vault is active (encrypted content can't be FTS-indexed).
 func (s *SQLiteStore) SearchByText(ctx context.Context, query string, opts QueryOptions) ([]*memory.MemoryRecord, error) {
-	if s.vault.Load() != nil {
+	if s.vault.Load() != nil || s.vaultExpected.Load() {
 		return nil, fmt.Errorf("%s", ErrTextSearchVaultEncryptedMsg)
 	}
 	if query == "" {
@@ -2649,7 +2650,7 @@ func (s *SQLiteStore) SearchHybrid(ctx context.Context, query string, embedding 
 	}
 
 	var bm25Results, vectorResults []*memory.MemoryRecord
-	vaultActive := s.vault.Load() != nil
+	vaultActive := s.vault.Load() != nil || s.vaultExpected.Load()
 	if query != "" && !vaultActive {
 		r, err := s.SearchByText(ctx, query, subOpts)
 		if err != nil {
@@ -3712,9 +3713,17 @@ func (s *SQLiteStore) DeleteMemory(ctx context.Context, memoryID string) error {
 // insert — and wedged startup before the first block was produced. Every
 // store/update/deprecate path keeps FTS in sync incrementally, so once the initial
 // backfill completes the gate makes subsequent boots a sub-second no-op.
+const backfillFTSSQL = `
+		INSERT INTO memories_fts(memory_id, content, domain_tag)
+		SELECT m.memory_id, m.content, m.domain_tag
+		FROM memories m
+		WHERE m.status != 'deprecated'
+		  AND m.memory_id NOT IN (SELECT memory_id FROM memories_fts)
+	`
+
 func (s *SQLiteStore) BackfillFTS(ctx context.Context) error {
-	if s.vault.Load() != nil {
-		return nil // Can't index encrypted content
+	if s.vault.Load() != nil || s.vaultExpected.Load() {
+		return nil // Can't index encrypted content (including locked-at-boot GUI starts)
 	}
 
 	// Cheap gate (reads only — no writeMu, so it never blocks the block-mirror
@@ -3731,16 +3740,13 @@ func (s *SQLiteStore) BackfillFTS(ctx context.Context) error {
 		return fmt.Errorf("backfill FTS: count memories: %w", err)
 	}
 	if ftsCount >= activeCount {
-		return nil // index already complete — skip the expensive anti-join
+		return nil // index already complete — skip the anti-join
 	}
 
-	_, err := s.writeExecContext(ctx, `
-		INSERT INTO memories_fts(memory_id, content, domain_tag)
-		SELECT m.memory_id, m.content, m.domain_tag
-		FROM memories m
-		LEFT JOIN memories_fts f ON f.memory_id = m.memory_id
-		WHERE f.memory_id IS NULL AND m.status != 'deprecated'
-	`)
+	// Use NOT IN (LIST SUBQUERY) instead of LEFT JOIN against the FTS5 virtual
+	// table: LEFT JOIN forces SQLite into O(N^2) full virtual-table scans per
+	// memory row while holding writeMu.
+	_, err := s.writeExecContext(ctx, backfillFTSSQL)
 	if err != nil {
 		return fmt.Errorf("backfill FTS: %w", err)
 	}

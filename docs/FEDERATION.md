@@ -1,4 +1,4 @@
-<!-- Verified against SAGE v11.26.9 federation behavior. -->
+<!-- Verified against SAGE v11.26.10 federation behavior. -->
 
 # Connect your SAGE to another network
 

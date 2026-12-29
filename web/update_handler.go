@@ -127,6 +127,15 @@ func (h *DashboardHandler) handleCheckUpdate(w http.ResponseWriter, r *http.Requ
 		expectedChecksum = fetchChecksumForAsset(r.Context(), client, checksumsURL, assetName)
 	}
 
+	inAppSupported, inAppRestartSupported, updateInstructions, clearDownloadURL := evaluateUpdateSupport(
+		r.Context(), runtime.GOOS, runtime.GOARCH, latest,
+	)
+	if clearDownloadURL {
+		downloadURL = ""
+		expectedChecksum = ""
+		assetSize = 0
+	}
+
 	result := map[string]any{
 		"current_version":          current,
 		"latest_version":           latest,
@@ -138,22 +147,9 @@ func (h *DashboardHandler) handleCheckUpdate(w http.ResponseWriter, r *http.Requ
 		"download_size":            assetSize,
 		"checksum":                 expectedChecksum,
 		"platform":                 runtime.GOOS + "/" + runtime.GOARCH,
-		"in_app_update_supported":  inAppUpdateSupported(runtime.GOOS),
-		"in_app_restart_supported": inAppUpdateSupported(runtime.GOOS),
-		"update_instructions": func() string {
-			switch runtime.GOOS {
-			case "darwin":
-				return "SAGE can download and verify the signed DMG, install the app in place, then restart through its external recovery helper."
-			case "windows":
-				// The one platform whose instruction is a MANUAL quit — so it
-				// goes through manualRestartAdvice like every other manual
-				// restart surface: while a signing key is fenced this text is
-				// the only control that lane has.
-				return manualRestartAdvice("Download the signed installer, fully quit SAGE, install it, then open SAGE again.")
-			default:
-				return "SAGE can install this verified update in the app."
-			}
-		}(),
+		"in_app_update_supported":  inAppSupported,
+		"in_app_restart_supported": inAppRestartSupported,
+		"update_instructions":      updateInstructions,
 	}
 
 	// Detect an out-of-band update (e.g. drag-and-drop in Finder): the serve
@@ -167,6 +163,62 @@ func (h *DashboardHandler) handleCheckUpdate(w http.ResponseWriter, r *http.Requ
 	}
 
 	writeJSONResp(w, http.StatusOK, result)
+}
+
+var readMacOSProductVersionFn = func(ctx context.Context) (string, error) {
+	if runtime.GOOS != "darwin" {
+		return "", nil
+	}
+	cmd := exec.CommandContext(ctx, "/usr/bin/sw_vers", "-productVersion") // #nosec G204 -- fixed macOS system utility
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func semverMajor(v string) int {
+	clean := strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if idx := strings.IndexAny(clean, ".-+"); idx > 0 {
+		clean = clean[:idx]
+	}
+	n, err := strconv.Atoi(clean)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func hostMacOSMajorVersion(ctx context.Context) int {
+	raw, err := readMacOSProductVersionFn(ctx)
+	if err != nil || raw == "" {
+		return 0
+	}
+	return semverMajor(raw)
+}
+
+func evaluateUpdateSupport(ctx context.Context, goos, goarch, latest string) (inAppSupported, inAppRestartSupported bool, instructions string, clearDownloadURL bool) {
+	if goos == "darwin" && semverMajor(latest) >= 12 {
+		if goarch == "arm64" && hostMacOSMajorVersion(ctx) >= 26 {
+			return false, false, manualRestartAdvice(
+				"SAGE v12 is a new native macOS app. Download the signed v12 DMG from the release page, fully quit SAGE from the menu bar, drag SAGE.app to Applications, then reopen it.",
+			), false
+		}
+		return false, false, "SAGE v12 requires Apple Silicon and macOS 26 or later. Your Mac can stay safely on SAGE v11.", true
+	}
+	supported := inAppUpdateSupported(goos)
+	switch goos {
+	case "darwin":
+		return supported, supported, "SAGE can download and verify the signed DMG, install the app in place, then restart through its external recovery helper.", false
+	case "windows":
+		// The one platform whose instruction is a MANUAL quit — so it
+		// goes through manualRestartAdvice like every other manual
+		// restart surface: while a signing key is fenced this text is
+		// the only control that lane has.
+		return supported, supported, manualRestartAdvice("Download the signed installer, fully quit SAGE, install it, then open SAGE again."), false
+	default:
+		return supported, supported, "SAGE can install this verified update in the app.", false
+	}
 }
 
 func inAppUpdateSupported(goos string) bool {
@@ -490,6 +542,11 @@ func (h *DashboardHandler) handleApplyUpdate(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusConflict, "refusing update to a version that is not newer than the running release")
 		return
 	}
+	if runtime.GOOS == "darwin" && semverMajor(requestedVersion) >= 12 {
+		_, _, advice, _ := evaluateUpdateSupport(r.Context(), runtime.GOOS, runtime.GOARCH, requestedVersion)
+		writeError(w, http.StatusBadRequest, advice)
+		return
+	}
 
 	// Get current binary path (validate before going async)
 	execPath, err := os.Executable()
@@ -596,6 +653,11 @@ func (h *DashboardHandler) performUpdate(ctx context.Context, downloadURL, check
 	expectedVersion, versionErr := releaseAssetVersion(downloadURL)
 	if versionErr != nil || !releaseAssetMatchesPlatform(downloadURL, expectedVersion) {
 		h.sendUpdateProgress("download", "error", "Download URL does not identify an exact SAGE release")
+		return
+	}
+	if runtime.GOOS == "darwin" && semverMajor(expectedVersion) >= 12 {
+		_, _, advice, _ := evaluateUpdateSupport(ctx, runtime.GOOS, runtime.GOARCH, expectedVersion)
+		h.sendUpdateProgress("download", "error", advice)
 		return
 	}
 	assetName := findUpdateAssetName(strings.TrimPrefix(expectedVersion, "v"), runtime.GOOS, runtime.GOARCH)
