@@ -178,6 +178,10 @@
       location.reload();
       return;
     }
+    if (location.hash === "#/brain") {
+      find(".mx-menu")?.click();
+      (await until("Memory explorer", () => find('[aria-label="Memory explorer"]'))).click();
+    }
     await until("memory graph", () => find(".mx-list button"));
     const counts = () => find(".mx-map-summary summary")?.textContent;
     await until(

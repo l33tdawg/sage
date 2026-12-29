@@ -170,11 +170,12 @@
   overflow: visible;
   z-index: auto;
 }
-.mx-nav .sidebar-logo {
+.mx-nav .sidebar-logo,
+.mx-nav .sidebar-logo-row {
   display: none;
 }
 .mx-nav .sidebar-btn {
-  font-size: 16px;
+  font-size: 14px;
   scroll-margin-block: 64px 10px;
 }
 .mx-nav button:focus-visible,

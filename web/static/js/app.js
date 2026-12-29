@@ -17711,6 +17711,14 @@ function App() {
                     <circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 11l6-4M9 13l6 4"/>
                 </svg>
             </button>
+            <button class="sidebar-btn ${page === 'overview' ? 'active' : ''}" aria-current=${page === 'overview' ? 'page' : undefined} onClick=${e => {
+                    if (page !== 'explore') return navigate('overview');
+                    if (!compactMenu) e.currentTarget.focus({preventScroll:true});
+                    showPanel('readings');
+                }} title=${page === 'explore' ? 'Node health' : 'Overview - node control board'} aria-label=${page === 'explore' ? 'Node health' : 'Overview - node control board'}
+                data-tooltip-title="Node health" data-tooltip="See node health, consensus progress, local agents, federation links, and the memory engine at a glance." data-tooltip-placement="right">
+                ${icons.overview}
+            </button>
             <button class="sidebar-btn ${page === 'brain' ? 'active' : ''}" aria-current=${page === 'brain' ? 'page' : undefined} onClick=${() => navigate('brain')} title="Cerebrum - your brain home" aria-label="Cerebrum - your brain home"
                 data-tooltip-title="3D Brain" data-tooltip="Explore your memories as a living 3D brain. Select a memory to inspect its content and relationships." data-tooltip-placement="right">
                 ${icons.brain}
@@ -17745,14 +17753,6 @@ function App() {
                 ${icons.federation}
             </button>
             <div class="sidebar-section-label">System</div>
-            <button class="sidebar-btn ${page === 'overview' ? 'active' : ''}" aria-current=${page === 'overview' ? 'page' : undefined} onClick=${e => {
-                    if (page !== 'explore') return navigate('overview');
-                    if (!compactMenu) e.currentTarget.focus({preventScroll:true});
-                    showPanel('readings');
-                }} title=${page === 'explore' ? 'Node health' : 'Overview - node control board'} aria-label=${page === 'explore' ? 'Node health' : 'Overview - node control board'}
-                data-tooltip-title="Node health" data-tooltip="See node health, consensus progress, local agents, federation links, and the memory engine at a glance." data-tooltip-placement="right">
-                ${icons.overview}
-            </button>
             <button class="sidebar-btn ${page === 'settings' ? 'active' : ''}" aria-current=${page === 'settings' ? 'page' : undefined} onClick=${() => navigate('settings')} title="Settings - node configuration" aria-label="Settings - node configuration"
                 data-tooltip-title="Settings" data-tooltip="Configure connections, semantic recall, encryption, maintenance, backups, updates, and accessibility preferences." data-tooltip-placement="right">
                 ${icons.settings}
