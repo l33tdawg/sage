@@ -8229,8 +8229,10 @@ async function openSharingEditor(
 
 test("traffic history rechecks the pair and survives log eviction without switching agents", async ({page}) => {
   const { writes } = await openSharingEditor(page, []);
-  await page.locator("summary").filter({hasText:"Explore agents"}).click();
+  const explore = page.locator("summary").filter({hasText:"Explore agents"});
+  await explore.waitFor();
   const board = page.locator(".fed-connectome");
+  if (!(await board.isVisible())) await explore.click();
   const reads = [];
   let denied = false;
   await page.route("**/dashboard/pipeline?**", r => {
@@ -8282,8 +8284,10 @@ test("traffic history rechecks the pair and survives log eviction without switch
 test("network tour fits a narrow screen and returns to the unchanged board", async ({ page }) => {
   const { writes } = await openSharingEditor(page, []);
   await page.setViewportSize({ width: 360, height: 560 });
-  await page.locator("summary").filter({ hasText: "Explore agents" }).click();
+  const explore = page.locator("summary").filter({ hasText: "Explore agents" });
+  await explore.waitFor();
   const board = page.locator(".fed-connectome");
+  if (!(await board.isVisible())) await explore.click();
   await board.getByRole("button", { name: "List", exact: true }).click();
   await board.getByRole("searchbox").fill("south");
   const start = board.getByRole("button", { name: "Network tour" });
@@ -8348,8 +8352,10 @@ test("federation board sends reviewed operator notes only to the selected local 
   await page.getByRole("button", { name: "Return to map" }).click();
   await page.getByRole("button", { name: "Connect agent", exact: true }).click();
   await page.getByRole("button", { name: /Pair independent SAGE networks/ }).click();
-  await page.locator("summary").filter({ hasText: "Explore agents" }).click();
+  const explore = page.locator("summary").filter({ hasText: "Explore agents" });
+  await explore.waitFor();
   const board = page.locator(".fed-connectome");
+  if (!(await board.isVisible())) await explore.click();
   await board.getByRole("button", { name: "List", exact: true }).click();
   const entries = board.locator(".fc-list-agent");
   await expect(entries).toHaveCount(2);
@@ -8461,8 +8467,10 @@ test("network tour covers selected network and selected local agent entry states
   await page.getByRole("button", { name: "Return to map" }).click();
   await page.getByRole("button", { name: "Connect agent", exact: true }).click();
   await page.getByRole("button", { name: /Pair independent SAGE networks/ }).click();
-  await page.locator("summary").filter({ hasText: "Explore agents" }).click();
+  const explore = page.locator("summary").filter({ hasText: "Explore agents" });
+  await explore.waitFor();
   const board = page.locator(".fed-connectome");
+  if (!(await board.isVisible())) await explore.click();
   await board.getByRole("button", { name: "List", exact: true }).click();
 
   // Entry state 1: selected remote network (.fc-vitals)

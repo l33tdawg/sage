@@ -65,7 +65,9 @@
   margin-left: 0;
   flex-shrink: 0;
   font-size: 13px;
-  background: linear-gradient(135deg, #1b74e4, #0a58ca);
+  color: #ffffff;
+  background: linear-gradient(135deg, #1466d6, #0a58ca);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
 }
 .sidebar-brand {
   font: 600 14px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
@@ -73,7 +75,7 @@
   color: var(--text);
 }
 .sidebar-section-label {
-  padding: 10px 10px 4px;
+  padding: 12px 10px 4px;
   font: 600 11px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
   color: var(--text-muted);
   letter-spacing: 0.02em;
@@ -82,13 +84,13 @@
 .mx-sidebar .sidebar-btn {
   display: flex;
   width: 100%;
-  height: 32px;
-  min-height: 32px;
+  height: 31px;
+  min-height: 31px;
   justify-content: flex-start;
   align-items: center;
   gap: 9px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: 7px;
   flex-shrink: 0;
   font:
     500 13px/1.25 -apple-system,
@@ -111,17 +113,17 @@
   text-overflow: ellipsis;
 }
 .mx-sidebar .sidebar-btn:hover {
-  background: color-mix(in srgb, var(--text) 7%, transparent);
+  background: var(--overlay-weak);
   color: var(--text);
 }
 .mx-sidebar .sidebar-btn.active {
   display: flex;
   color: var(--text);
   font-weight: 600;
-  background: color-mix(in srgb, #2584f5 16%, transparent);
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
 }
 .mx-sidebar .sidebar-btn.active svg {
-  color: color-mix(in srgb, #2584f5 80%, var(--text));
+  color: var(--primary);
   opacity: 1;
 }
 
@@ -150,7 +152,7 @@
   overscroll-behavior: contain;
 }
 .mx-nav::backdrop {
-  background: rgb(4 14 30 / 48%);
+  background: var(--scrim);
 }
 .mx-nav header {
   position: sticky;
@@ -225,8 +227,8 @@
     BlinkMacSystemFont,
     "Segoe UI",
     sans-serif;
-  --line: color-mix(in srgb, var(--text) 14%, transparent);
-  --muted: color-mix(in srgb, var(--text) 76%, var(--bg-elevated));
+  --line: var(--border);
+  --muted: var(--text-muted);
 }
 .memory-explorer > * {
   max-width: 1480px;
@@ -241,19 +243,34 @@
 }
 .memory-explorer :is(button, select, input, textarea),
 .mx-switch {
-  border: 1px solid var(--line, var(--border));
-  border-radius: 9px;
+  border: 1px solid var(--border-light);
+  border-radius: 7px;
   background: var(--bg-elevated);
   color: inherit;
   font: inherit;
-  padding: 7px 12px;
+  padding: 6px 11px;
   min-width: 0;
   max-width: 100%;
+}
+.memory-explorer select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 28px;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 12px 12px;
+}
+.memory-explorer :is(input, textarea) {
+  background: var(--bg-deep);
+}
+:root[data-theme="light"] .memory-explorer :is(input, textarea) {
+  background: #ffffff;
 }
 .mx-switch,
 .memory-explorer button {
   cursor: pointer;
-  font-weight: 550;
+  font-weight: 500;
 }
 .mx-switch {
   flex-shrink: 0;
@@ -266,18 +283,22 @@
   background: var(--bg-hover);
 }
 .memory-explorer button:disabled {
-  opacity: 0.55;
+  opacity: 0.5;
   cursor: default;
 }
-.memory-explorer .mx-primary,
+.memory-explorer .mx-primary {
+  background: var(--btn-primary-bg);
+  border-color: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+}
 .memory-explorer .mx-primary:not(:disabled):hover {
-  background: #1261c8;
-  color: white;
+  background: var(--btn-primary-hover);
+  border-color: var(--btn-primary-hover);
 }
 .memory-explorer :focus-visible,
 .mx-switch:focus-visible {
-  outline: 3px solid #419afa;
-  outline-offset: -3px;
+  outline: 2.5px solid color-mix(in srgb, var(--primary) 72%, transparent);
+  outline-offset: 1px;
 }
 .memory-explorer h2 {
   font-size: 20px;
@@ -744,9 +765,13 @@
   margin: auto;
   width: min(420px, 92vw);
   color: inherit;
+  border-radius: 12px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45), 0 0 0 0.5px var(--border-light);
 }
 .memory-explorer dialog::backdrop {
-  background: #06142799;
+  background: var(--scrim);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
 }
 @media (max-width: 940px) {
   .mx-column-divider {
@@ -3035,27 +3060,31 @@
 }
 
 dialog.mx-health {
-  --rule: color-mix(in srgb, var(--text) 14%, transparent);
-  --secondary: color-mix(in srgb, var(--text) 74%, var(--bg-elevated));
+  --rule: var(--border);
+  --secondary: var(--text-muted);
   margin: auto;
-  width: min(840px, 94vw);
+  width: min(860px, 94vw);
   max-height: 90dvh;
   overflow: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
   color: var(--text);
-  border: 1px solid var(--rule);
-  border-radius: 18px;
+  border: 1px solid var(--border-light);
+  border-radius: 14px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.48), 0 0 0 0.5px var(--border-light);
   padding: 0;
   font:
-    14px/1.5 -apple-system,
+    13.5px/1.45 -apple-system,
     BlinkMacSystemFont,
+    "SF Pro Text",
     "Segoe UI",
     sans-serif;
 }
 .mx-health::backdrop {
-  background: #06142799;
+  background: var(--scrim);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
 }
 .mx-health header,
 .mx-health footer,
@@ -3070,23 +3099,30 @@ dialog.mx-health {
 .mx-health header {
   position: sticky;
   top: 0;
-  z-index: 1;
-  padding: 16px 20px;
-  background: var(--bg-elevated);
+  z-index: 2;
+  padding: 13px 18px;
+  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--rule);
 }
 .mx-health h2 {
-  font-size: 19px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
   margin: 0 auto 0 0;
 }
 .mx-health button {
   font: inherit;
-  color: inherit;
-  border-radius: 8px;
-  border: 1px solid var(--rule);
-  background: transparent;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  border-radius: 7px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-elevated);
   cursor: pointer;
-  padding: 6px 12px;
+  padding: 5px 11px;
+  transition: background-color 0.14s, border-color 0.14s;
 }
 .mx-health button:hover {
   background: var(--bg-hover);
@@ -3095,71 +3131,127 @@ dialog.mx-health {
   cursor: pointer;
 }
 .mx-health :focus-visible {
-  outline: 3px solid #419afa;
+  outline: 2.5px solid color-mix(in srgb, var(--primary) 72%, transparent);
   outline-offset: 1px;
 }
 .mx-health :is(p, small, dt) {
   color: var(--secondary);
-  font-size: 13px;
+  font-size: 12px;
 }
 .mx-health p {
-  margin: 5px 0 0;
+  margin: 6px 0 0;
 }
 .nh-summary {
-  padding: 18px 20px;
-  background: color-mix(in srgb, #2584f5 7%, transparent);
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--bg-elevated);
+}
+.nh-summary p,
+.nh-summary small {
+  color: var(--text-dim);
+}
+.nh-summary[data-tone="healthy"] {
+  background: linear-gradient(90deg, var(--accent-dim), var(--bg-elevated) 55%);
+}
+.nh-summary[data-tone="degraded"] {
+  background: linear-gradient(90deg, var(--warning-tint), var(--bg-elevated) 55%);
 }
 .nh-summary strong {
-  font-size: 17px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.nh-summary strong::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex: none;
+}
+.nh-summary[data-tone="healthy"] strong::before {
+  background: var(--accent);
+}
+.nh-summary[data-tone="degraded"] strong::before {
+  background: var(--warning);
 }
 .nh-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px;
+  background: var(--bg-deep);
 }
 .nh-chain {
   grid-column: 1/-1;
 }
-.mx-health section {
+dialog.mx-health:not(.mx-import) section {
+  padding: 14px 16px;
+  border: 1px solid var(--rule);
+  border-radius: 11px;
+  background: var(--bg-surface);
+  min-width: 0;
+}
+dialog.mx-health.mx-import section {
   padding: 18px 20px;
   border-top: 1px solid var(--rule);
 }
-.mx-health section:nth-child(odd):not(:first-child) {
-  border-left: 1px solid var(--rule);
-}
 .mx-health h3 {
-  font-size: 16px;
-  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-dim);
+  letter-spacing: 0.01em;
+  margin: 0 0 10px;
 }
 .mx-health dl {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 8px;
+  margin: 0;
 }
 .nh-chain dl {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+dialog.mx-health:not(.mx-import) dl > div {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid color-mix(in srgb, var(--rule) 75%, transparent);
+  min-width: 0;
+}
+dialog.mx-health:not(.mx-import) dt {
+  font-size: 11px;
+  margin-bottom: 2px;
+}
 .mx-health dd {
   margin: 0;
-  font-weight: 550;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 .mx-health :is(ul, ol) {
   padding: 0;
   margin: 10px 0 0;
+  list-style: none;
 }
 .mx-health li {
   padding-block: 7px;
-  border-top: 1px solid var(--rule);
+  border-top: 1px solid color-mix(in srgb, var(--rule) 75%, transparent);
 }
 .mx-health > p[role="status"], .nh-changes {
-  padding: 10px 20px 0;
+  padding: 10px 18px 0;
 }
 .nh-changes button { max-width: 100%; white-space: normal; }
 .nh-validators {
-  margin-top: 12px;
+  margin-top: 10px;
 }
 .nh-validators summary {
-  font-weight: 550;
+  font-weight: 500;
+  font-size: 12.5px;
+  color: var(--text-dim);
 }
 .nh-validators label,
 .nh-validators input {
@@ -3170,40 +3262,46 @@ dialog.mx-health {
 }
 .nh-validators input {
   box-sizing: border-box;
-  background: var(--bg);
+  background: var(--bg-deep);
   color: inherit;
-  border: 1px solid var(--rule);
-  border-radius: 8px;
-  padding: 8px;
+  border: 1px solid var(--border-light);
+  border-radius: 7px;
+  padding: 7px 10px;
+}
+:root[data-theme="light"] .nh-validators input {
+  background: #ffffff;
 }
 .nh-validators code {
-  font-size: 12px;
+  font-size: 11.5px;
   overflow-wrap: anywhere;
   white-space: normal;
 }
 .mx-health section :is(button, h4, p) {
-  margin-top: 14px;
+  margin-top: 10px;
 }
 .mx-health footer {
   border-top: 1px solid var(--rule);
-  padding: 14px 20px;
+  padding: 12px 18px;
+  background: var(--bg-surface);
 }
 @media (max-width: 720px) {
   .nh-grid {
-    display: block;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 10px;
+    gap: 10px;
   }
   .nh-chain dl {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .mx-health header {
-    padding: 12px;
+    padding: 11px 12px;
   }
   .mx-health button {
-    padding: 7px;
-    font-size: 13px;
+    padding: 5px 9px;
+    font-size: 12.5px;
   }
   .mx-health h2 {
-    font-size: 16px;
+    font-size: 15px;
   }
 }
 
@@ -3211,8 +3309,9 @@ dialog.mx-health {
   grid-column: 1/-1;
 }
 .nh-recall > details > summary {
-  font-size: 16px;
+  font-size: 13px;
   font-weight: 600;
+  color: var(--text-dim);
 }
 .nh-recall .recall-editor {
   margin-top: 18px;
@@ -3363,7 +3462,7 @@ fieldset.cerebrum-repair-body {
   align-self: end;
 }
 .mx-repair-review :focus-visible {
-  outline: 3px solid #419afa;
+  outline: 2.5px solid color-mix(in srgb, var(--primary) 72%, transparent);
   outline-offset: 1px;
 }
 
@@ -3375,7 +3474,7 @@ dialog.mx-repair-transfer {
   overflow: auto;
 }
 .mx-repair-transfer::backdrop {
-  background: #06142799;
+  background: var(--scrim);
 }
 .mx-repair-transfer p {
   white-space: pre-wrap;
@@ -3445,14 +3544,18 @@ dialog.mx-import {
 .mx-import footer {
   position: sticky;
   bottom: 0;
-  background: var(--bg-elevated);
+  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
 .mx-import button.mi-confirm {
-  background: #135bb5;
-  color: white;
+  background: var(--btn-primary-bg);
+  border-color: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
 }
 .mx-import button.mi-confirm:hover {
-  background: #114987;
+  background: var(--btn-primary-hover);
+  border-color: var(--btn-primary-hover);
 }
 .mx-import [role="alert"] {
   border-left: 3px solid #bc8225;
@@ -3516,8 +3619,9 @@ dialog.mx-import {
   --primary-dim: color-mix(in srgb, #418cf5 12%, transparent);
   --text-dim: color-mix(in srgb, var(--text) 77%, var(--bg-surface));
   --setup-line: color-mix(in srgb, var(--text) 14%, transparent);
-  background: #06142799;
-  backdrop-filter: none;
+  background: var(--scrim);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
 }
 .mx-setup .wizard-modal {
   display: flex;

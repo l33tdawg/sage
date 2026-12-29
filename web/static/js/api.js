@@ -447,7 +447,7 @@ export async function fetchAgents() {
 
 async function appV23AccessRequest(path, options = {}) {
     const method = String(options.method || 'GET').toUpperCase();
-    const timeoutMs = method === 'GET' ? 15_000 : 70_000;
+    const timeoutMs = method === 'GET' ? 15_000 : 85_000;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     let res;

@@ -434,7 +434,7 @@ export function NodeHealth({
       ${v && "See Quorum and nodes below for voting power."}
     </p>`}
     ${targetHeight && v && html`<${ValidatorChanges} key=${targetHeight} height=${targetHeight} />`}
-    <div class="nh-summary">
+    <div class="nh-summary" data-tone=${status === "Node healthy" ? "healthy" : !n || status === "Partial health data" ? "neutral" : "degraded"}>
       <div>
         <strong role="status">${status}</strong>
         <p>

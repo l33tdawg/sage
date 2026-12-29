@@ -117,7 +117,7 @@ const html = window.html;
 // `go build` dev binary where main.version is "dev"). Keep in sync with the
 // release being built; stamped release builds override this via the live
 // /health read below.
-const SAGE_VERSION = 'v12.0.0-rc.3';
+const SAGE_VERSION = 'v12.0.0-rc.5';
 
 // Promise-based, themed replacement for the browser's blocking confirmation API.
 // Requests are immutable and serialized so independent actions cannot replace
@@ -1471,6 +1471,9 @@ function SmartTooltipLayer() {
         popup.setAttribute('role', 'tooltip');
         if (popup.showPopover) popup.popover = 'manual';
         let active, timer, nativeTitle;
+        let pointerDown = false;
+        const markPointer = () => { pointerDown = true; };
+        const clearPointer = () => { pointerDown = false; };
         const hide = () => {
             clearTimeout(timer);
             if (!active) return;
@@ -1537,6 +1540,12 @@ function SmartTooltipLayer() {
                 return;
             }
             const target = e.target.closest?.(selector);
+            // The v12 macOS sidebar already shows every item's text label; skip
+            // mouse-hover and click-focus popovers on sidebar rows while preserving
+            // keyboard-focus hints for accessibility and automated checks.
+            if (target?.matches('.mx-sidebar .sidebar-btn, .mx-sidebar .sidebar-logo')) {
+                if (e.type === 'mouseover' || pointerDown) return;
+            }
             if (target && (target !== active || e.type !== 'mouseover')) show(target, e.type !== 'mouseover');
         };
         const leave = e => {
@@ -1584,6 +1593,14 @@ function SmartTooltipLayer() {
         const listeners = [
             [document, 'mouseover', enter], [document, 'mouseout', leave],
             [document, 'focusin', enter], [document, 'focusout', leave],
+            [document, 'pointerdown', markPointer, true],
+            [window, 'pointerup', clearPointer, true],
+            [document, 'pointercancel', clearPointer, true],
+            [document, 'contextmenu', clearPointer, true],
+            [document, 'dragstart', clearPointer, true],
+            [window, 'blur', clearPointer],
+            [document, 'visibilitychange', clearPointer],
+            [document, 'keydown', clearPointer, true],
             [document, 'pointerdown', dismiss, true], [document, 'click', click],
             [window, 'keydown', dismissFocusedHelp, true],
             [document, 'keydown', key], [window, 'scroll', dismiss, true],
@@ -3848,7 +3865,7 @@ function TasksPage({ sse, focusRecord }) {
                             ${taskAuthors.map(p => html`<option value=${p}>${p}</option>`)}
                         </select>
                     `}
-                    <button class="btn" onClick=${() => setShowAddForm(!showAddForm)} title="Add task" style="font-weight:bold;">+ Add</button>
+                    <button class="btn btn-primary" onClick=${() => setShowAddForm(!showAddForm)} title="Add task">+ Add</button>
                     <button class="btn" onClick=${() => loadTasks()} title="Refresh" aria-label="Refresh task board">
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
                             stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
@@ -4694,20 +4711,42 @@ function SearchPage({ initial, back, forget, sse }) {
                         <span style="font-size:12px;color:var(--text-muted);">${selectable.length !== results.length ? `Select ${selectable.length} eligible · excludes challenged` : partial ? `Select all ${results.length} loaded` : 'Select all'}</span>
                     </label>
                 `}
-                ${results.map(m => { const mid = m.memory_id; const isSel = selected.has(mid); const isOpen = expandedId === mid; return html`
+                ${(() => {
+                    const agentById = new Map((agents || []).map(a => [a.agent_id, a]));
+                    return results.map(m => { const mid = m.memory_id; const isSel = selected.has(mid); const isOpen = expandedId === mid;
+                    const rawAuthor = m.submitting_agent || '';
+                    const matchedAgent = rawAuthor ? agentById.get(rawAuthor) : null;
+                    const isRawHex = /^[0-9a-f]{64}$/i.test(rawAuthor);
+                    const authorDisplay = m.agent_label
+                        ? m.agent_label
+                        : matchedAgent
+                            ? agentDisplayName(matchedAgent)
+                            : isRawHex
+                                ? `Agent ${rawAuthor.slice(0, 8)}`
+                                : (rawAuthor || 'Unknown author');
+                    const showAuthorChip = !m.agent_label && Boolean(matchedAgent && matchedAgent.agent_id !== authorDisplay);
+                    const domainDotColor = getDomainColor(m.domain_tag || 'general');
+                    return html`
                     <div key=${mid} class="memory-card ${isOpen ? 'expanded' : ''}" style=${isSel ? 'outline:2px solid var(--primary);outline-offset:-1px;' : ''} onClick=${() => setExpandedId(isOpen ? null : mid)}>
                         <div class="memory-card-header">
                             ${m.status === 'challenged' ? html`<strong>Challenged</strong>` : html`<input type="checkbox" style="cursor:pointer;width:15px;height:15px;flex:none;" checked=${isSel} onClick=${e => toggleSelect(mid, e)} title="Select for bulk actions" aria-label=${`Select memory from ${m.domain_tag} for bulk actions`} />`}
                             <span class="domain-badge">
+                                <span class="domain-dot" aria-hidden="true" style=${`background:${domainDotColor};`}></span>
                                 ${m.domain_tag}
                             </span>
                             <button type="button" class="btn library-inspect" aria-expanded=${isOpen} aria-label=${isOpen ? 'Collapse details' : 'Inspect details'} onClick=${e => { e.stopPropagation(); setExpandedId(isOpen ? null : mid); }}>${isOpen ? 'Collapse' : 'Inspect'}</button>
                         </div>
                         <div class=${isOpen ? 'library-full' : 'memory-card-content'} onClick=${isOpen ? e => e.stopPropagation() : undefined}>${m.content || 'No content'}</div>
-                        <div class="library-author">Filed by ${m.agent_label || m.submitting_agent || 'Unknown author'}</div>
+                        <div class="library-author">
+                            <span title=${isRawHex ? rawAuthor : undefined}>Filed by ${authorDisplay}</span>
+                            ${showAuthorChip && html`<code class="library-author-id" title=${rawAuthor}>${rawAuthor.slice(0, 8)}</code>`}
+                        </div>
                         ${tagResult?.failed_ids?.includes(mid) && html`<strong>Tag not updated</strong>`}
                         <div class="memory-card-footer">
-                            <span>${m.memory_type} | ${m.status}</span>
+                            <span class="library-meta-pills">
+                                <span class="library-type-pill">${m.memory_type}</span>
+                                <span class="library-status-pill status-${m.status || 'committed'}">${m.status}</span>
+                            </span>
                             <span>${m.created_at ? timeAgo(m.created_at) : ''}</span>
                         </div>
                         ${isOpen && html`
@@ -4742,7 +4781,8 @@ function SearchPage({ initial, back, forget, sse }) {
                             </div>
                         `}
                     </div>
-                `; })}
+                `; });
+                })()}
                 ${results.length === 0 && !loading && !error && partial && html`<p>No matches in the records checked so far.</p>`}
                 ${results.length === 0 && !loading && !error && !partial && html`
                     ${statusFilter === 'challenged' ? html`<p>No challenged memories match these filters.</p>` : (query || applied.length || datePreset)
@@ -7790,19 +7830,29 @@ function SettingsPage({ onRunSetup, requestedTab }) {
     ];
 
     return html`
-        <div class="settings-page">
+        <div class="settings-page settings-split">
             ${showEmbedSetup && html`<${EmbeddingsSetupModal} onClose=${() => { setShowEmbedSetup(false); refreshEmb(); }} onDone=${() => { fetchHealth().then(beginHealthRead()).catch(() => {}); refreshEmb(); }} />`}
-            <div class="settings-tabs">
-                ${tabs.map(t => html`
-                    <button class="settings-tab ${settingsTab === t.id ? 'active' : ''}" aria-pressed=${settingsTab === t.id}
-                            onClick=${() => setSettingsTab(t.id)} data-tooltip-title=${t.label} data-tooltip=${t.help}>
-                        ${t.icon}
-                        <span>${t.label}</span>
-                        ${t.id === 'updates' && updateAvailable ? html`<span class="update-badge" title="Update available"></span>` : ''}
-                    </button>
-                `)}
-                <${PageHelp} section="settings" label="Settings guide" />
-            </div>
+            <div class="settings-layout">
+                <aside class="settings-rail" aria-label="Settings sections">
+                    <div class="settings-tabs">
+                        ${tabs.map(t => html`
+                            <button class="settings-tab ${settingsTab === t.id ? 'active' : ''}" aria-pressed=${settingsTab === t.id}
+                                    onClick=${() => setSettingsTab(t.id)} data-tooltip-title=${t.label} data-tooltip=${t.help}>
+                                <span class="settings-tab-badge settings-badge-${t.id}" aria-hidden="true">${t.icon}</span>
+                                <span>${t.label}</span>
+                                ${t.id === 'updates' && updateAvailable ? html`<span class="update-badge" title="Update available"></span>` : ''}
+                            </button>
+                        `)}
+                    </div>
+                    <div class="settings-rail-footer">
+                        <button type="button" class="settings-rail-guide-btn" aria-label="Settings guide"
+                            onClick=${() => window.__sageOpenHelp && window.__sageOpenHelp('settings')}>
+                            <span class="settings-rail-guide-icon" aria-hidden="true">?</span>
+                            <span>Settings guide</span>
+                        </button>
+                    </div>
+                </aside>
+                <div class="settings-pane">
 
             ${settingsTab === 'overview' && html`
                 <div class="settings-tab-content">
@@ -7917,7 +7967,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                                     <div class="settings-row"><span class="label">DB Size</span><span class="value">${(stats.db_size_bytes / 1024 / 1024).toFixed(1)} MB</span></div>
                                 `}
                             </div>
-                        ` : html`<div></div>`}
+                        ` : null}
 
                     </div>
 
@@ -8144,6 +8194,8 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                     </div>
                 </div>
             `}
+                </div>
+            </div>
         </div>
     `;
 }
@@ -8682,23 +8734,31 @@ function ChainActivityLog({ sse }) {
     const logHeight = Math.min(requestedHeight, heightLimit);
     const minHeight = 64;
 
-    // Reserve room for the page below the log, including at large text sizes.
-    // offsetTop and clientHeight share the panel's unzoomed coordinate system.
+    // Reserve room for the workspace above the bottom drawer, including at large
+    // text sizes. offsetHeight and clientHeight share the unzoomed coordinate system.
     useLayoutEffect(() => {
         if (!open) return;
         const bar = panel.current;
         const main = bar.parentElement;
+        const chromeSelector = '.top-bar, .display-save-status, .release-update-banner, .health-bar';
         const measure = () => {
-            const controls = bar.querySelector('.chain-activity-toggle').offsetHeight
-                + bar.querySelector('.chain-activity-resize-handle').offsetHeight + 1;
-            const room = main.clientHeight - bar.offsetTop - controls - 240;
+            const controls = (bar.querySelector('.chain-activity-toggle')?.offsetHeight ?? 0)
+                + (bar.querySelector('.chain-activity-resize-handle')?.offsetHeight ?? 0) + 1;
+            let chrome = 0;
+            for (const child of main.children) {
+                if (child === bar) continue;
+                if (child.matches(chromeSelector)) chrome += child.offsetHeight;
+            }
+            const room = main.clientHeight - chrome - controls - 240;
             setHeightLimit(Math.max(minHeight, Math.min(600, room)));
         };
         const sizes = new ResizeObserver(measure);
         function observeHeader() {
             sizes.disconnect();
             sizes.observe(main);
-            for (let el = bar.previousElementSibling; el; el = el.previousElementSibling) sizes.observe(el);
+            for (const child of main.children) {
+                if (child !== bar && child.matches(chromeSelector)) sizes.observe(child);
+            }
             measure();
         }
         const children = new MutationObserver(observeHeader);
@@ -8791,15 +8851,15 @@ function ChainActivityLog({ sse }) {
     }
 
     const typeIcons = {
-        remember: { icon: '+', color: '#10b981', label: 'Memory Stored' },
-        recall: { icon: '?', color: '#06b6d4', label: 'Memory Retrieved' },
-        forget: { icon: '-', color: '#ef4444', label: 'Memory Forgotten' },
-        vote: { icon: 'V', color: '#f59e0b', label: 'Consensus Vote' },
-        consensus: { icon: 'C', color: '#a78bfa', label: 'Consensus Reached' },
-        agent: { icon: 'A', color: '#f472b6', label: 'Agent Activity' },
-        access: { icon: '⊕', color: '#22c55e', label: 'Access Updated' },
-        recovery: { icon: 'R', color: '#f5bd55', label: 'Recovery Decision (local)' },
-        connection: { icon: '*', color: '#8b5cf6', label: 'Connection' },
+        remember: { icon: '+', color: 'var(--accent)', label: 'Memory Stored' },
+        recall: { icon: '?', color: 'var(--primary)', label: 'Memory Retrieved' },
+        forget: { icon: '-', color: 'var(--danger-text)', label: 'Memory Forgotten' },
+        vote: { icon: 'V', color: 'var(--warning)', label: 'Consensus Vote' },
+        consensus: { icon: 'C', color: 'var(--secondary)', label: 'Consensus Reached' },
+        agent: { icon: 'A', color: 'var(--primary)', label: 'Agent Activity' },
+        access: { icon: '⊕', color: 'var(--accent)', label: 'Access Updated' },
+        recovery: { icon: 'R', color: 'var(--warning)', label: 'Recovery Decision (local)' },
+        connection: { icon: '*', color: 'var(--secondary)', label: 'Connection' },
     };
 
     function eventLabel(event) {
@@ -8813,7 +8873,7 @@ function ChainActivityLog({ sse }) {
     return html`
         <div ref=${panel} class="chain-activity ${open ? 'open' : ''}">
             <button tabIndex="0" class="chain-activity-toggle" onClick=${() => setOpen(!open)} aria-expanded=${open} title=${open ? 'Collapse Chain Activity' : 'Expand Chain Activity'}>
-                <svg width="12" height="12" viewBox="0 0 12 12" style="transform: rotate(${open ? '180' : '0'}deg); transition: transform 0.2s;">
+                <svg width="12" height="12" viewBox="0 0 12 12" style="transform: rotate(${open ? '0' : '180'}deg); transition: transform 0.2s;">
                     <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/>
                 </svg>
                 <span>Chain Activity</span>
@@ -8824,7 +8884,7 @@ function ChainActivityLog({ sse }) {
                         — ${formatTs(events[0]?.timestamp)}
                     </span>
                 ` : ''}
-                <span class="chain-activity-expand-hint" aria-hidden="true">${open ? '↑ Collapse' : '↓ Expand'}</span>
+                <span class="chain-activity-expand-hint" aria-hidden="true">${open ? '↓ Collapse' : '↑ Expand'}</span>
             </button>
             ${open && html`
                 <div class="chain-activity-log" style="height: ${logHeight}px;">
@@ -8843,7 +8903,7 @@ function ChainActivityLog({ sse }) {
                         return html`
                             <div class="chain-event ${isExpanded ? 'expanded' : ''}" key=${ev.id}
                                  onClick=${() => hasDetail && setExpandedEvent(isExpanded ? null : ev.id)}>
-                                <span class="chain-event-icon" style="background: ${info.color}20; color: ${info.color};">${info.icon}</span>
+                                <span class="chain-event-icon" style="background: color-mix(in srgb, ${info.color} 16%, transparent); color: ${info.color};">${info.icon}</span>
                                 <span class="chain-event-time">${formatTs(ev.timestamp)}</span>
                                 <span class="chain-event-type" style="color: ${info.color};">${eventLabel(ev)}</span>
                                 <span class="chain-event-detail">
@@ -8884,7 +8944,7 @@ function ChainActivityLog({ sse }) {
                          e.stopPropagation();
                          const startY = e.clientY;
                          const startH = logHeight;
-                         const zoom = panel.current.getBoundingClientRect().height / panel.current.offsetHeight;
+                         const zoom = (panel.current?.offsetHeight ? panel.current.getBoundingClientRect().height / panel.current.offsetHeight : 1) || 1;
                          let lastHeight = startH;
                          let rafId = 0;
                          document.body.style.userSelect = 'none';
@@ -8892,7 +8952,7 @@ function ChainActivityLog({ sse }) {
                          function onMove(ev) {
                              ev.preventDefault();
                              const dy = ev.clientY - startY;
-                             const newH = Math.max(minHeight, Math.min(heightLimit, Math.round(startH + dy / zoom)));
+                             const newH = Math.max(minHeight, Math.min(heightLimit, Math.round(startH - dy / zoom)));
                              if (newH !== lastHeight) {
                                  lastHeight = newH;
                                  cancelAnimationFrame(rafId);
@@ -10225,12 +10285,32 @@ function AppV23AccessControl() {
             setSelectedID(current => current && candidates.some(a => a.agent_id === current)
                 ? current
                 : (reviewQueueOnly && reviewID === null ? (candidates[0]?.agent_id || '') : ''));
+            return next;
         } catch (e) {
             setError(e.message || 'Could not load consensus access controls.');
+            return null;
         } finally {
             setLoading(false);
         }
     }, [reviewQueueOnly, reviewID]);
+
+    const mountedRef = useRef(true);
+    const reconcileGenRef = useRef(0);
+    const reconcileTimerRef = useRef(null);
+    const clearReconcileTimers = useCallback(() => {
+        reconcileGenRef.current += 1;
+        if (reconcileTimerRef.current) {
+            clearTimeout(reconcileTimerRef.current);
+            reconcileTimerRef.current = null;
+        }
+    }, []);
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            clearReconcileTimers();
+        };
+    }, [clearReconcileTimers]);
 
     useEffect(() => { load(); }, [load]);
 
@@ -10623,11 +10703,44 @@ function AppV23AccessControl() {
     const endMutation = (key) => {
         if (mutationLockRef.current === key) mutationLockRef.current = '';
     };
-    const holdPendingConfirmation = async message => {
+    const holdPendingConfirmation = async (message, isSettled, onSettled) => {
+        clearReconcileTimers();
+        const gen = reconcileGenRef.current;
+        const stale = () => !mountedRef.current || reconcileGenRef.current !== gen;
         const detail = message || 'Consensus confirmation is pending. Reload and verify before trying another authority change.';
+        const finishSettled = async () => {
+            clearReconcileTimers();
+            if (!mountedRef.current) return;
+            setPendingConfirmation('');
+            if (onSettled) onSettled();
+            if (onDirectoryChanged) await onDirectoryChanged();
+            if (mountedRef.current) showToast('Consensus change confirmed.', 'success');
+        };
+        const initial = await load();
+        if (stale()) return;
+        if (isSettled && initial && isSettled(initial)) {
+            await finishSettled();
+            return;
+        }
         setPendingConfirmation(detail);
         showToast(detail, 'info', 10000);
-        await load();
+        if (!isSettled) return;
+        const stepDelays = [2000, 3000, 4000];
+        const runStep = (idx) => {
+            if (stale() || idx >= stepDelays.length) return;
+            reconcileTimerRef.current = setTimeout(async () => {
+                reconcileTimerRef.current = null;
+                if (stale()) return;
+                const next = await load();
+                if (stale()) return;
+                if (next && isSettled(next)) {
+                    await finishSettled();
+                    return;
+                }
+                runStep(idx + 1);
+            }, stepDelays[idx]);
+        };
+        runStep(0);
     };
     const mutationMayHaveCommitted = error =>
         error?.code === 'access_control_timeout' ||
@@ -10658,13 +10771,23 @@ function AppV23AccessControl() {
     const savePolicy = async () => {
         const mutationKey = `policy:${selected?.agent_id || ''}`;
         if (!selected || !draft || saving || !beginMutation(mutationKey)) return;
+        const targetAgentID = selected.agent_id;
+        const prevEnrollRev = Number(selected.enrollment_revision || 0);
+        const prevRoleRev = Number(selected.role_revision || 0);
+        const wasPending = !selected.enrollment_active || selected.needs_approval || selected.needs_reauthorization;
+        const policySettled = next => {
+            const updated = (next?.agents || []).find(a => a.agent_id === targetAgentID);
+            if (!updated) return false;
+            if (wasPending && updated.enrollment_active && !updated.needs_approval && !updated.needs_reauthorization) return true;
+            return Number(updated.enrollment_revision || 0) > prevEnrollRev || Number(updated.role_revision || 0) > prevRoleRev;
+        };
         setSaving(true);
         try {
             if (!await stillPending()) return;
             const result = await updateAppV23AgentPolicy(selected.agent_id, draft,
                 reviewQueueOnly ? selected.enrollment_revision ?? null : undefined);
             if (result.status === 'confirmation_pending') {
-                await holdPendingConfirmation(result.error);
+                await holdPendingConfirmation(result.error, policySettled);
                 return;
             }
             showToast(
@@ -10684,7 +10807,7 @@ function AppV23AccessControl() {
             if (onDirectoryChanged) await onDirectoryChanged();
         } catch (e) {
             if (mutationMayHaveCommitted(e)) {
-                await holdPendingConfirmation(e.message);
+                await holdPendingConfirmation(e.message, policySettled);
                 return;
             }
             showToast(e.message || 'The policy was not committed.', 'error', 9000);
@@ -10699,11 +10822,14 @@ function AppV23AccessControl() {
         const mutationKey = `rename:${selected?.agent_id || ''}`;
         if (!selected || renameBusy || !nextName || nextName === selected.name ||
             !beginMutation(mutationKey)) return;
+        const targetAgentID = selected.agent_id;
+        const nameSettled = next =>
+            (next?.agents || []).some(a => a.agent_id === targetAgentID && a.name === nextName);
         setRenameBusy(true);
         try {
             const result = await updateAppV26AgentDisplayName(selected.agent_id, nextName);
             if (result.status === 'confirmation_pending') {
-                await holdPendingConfirmation(result.error);
+                await holdPendingConfirmation(result.error, nameSettled);
                 return;
             }
             showToast(
@@ -10718,7 +10844,7 @@ function AppV23AccessControl() {
             await load();
         } catch (e) {
             if (mutationMayHaveCommitted(e)) {
-                await holdPendingConfirmation(e.message);
+                await holdPendingConfirmation(e.message, nameSettled);
                 return;
             }
             showToast(e.message || 'The display-name change was not committed.', 'error', 9000);
@@ -10770,23 +10896,26 @@ function AppV23AccessControl() {
     ) => {
         const mutationKey = `group:${group.group_id}`;
         if (groupBusy || !beginMutation(mutationKey)) return;
+        const expectedRev = Number(group.revision || 0);
+        const groupSettled = next =>
+            (next?.groups || []).some(g => g.group_id === group.group_id && Number(g.revision || 0) > expectedRev);
         setGroupBusy(group.group_id);
         try {
             const result = await putAppV23AccessGroup(group.group_id, {
                 name,
                 members,
                 member_authority: memberAuthority,
-                expected_revision: Number(group.revision || 0),
+                expected_revision: expectedRev,
             });
             if (result.status === 'confirmation_pending') {
-                await holdPendingConfirmation(result.error);
+                await holdPendingConfirmation(result.error, groupSettled);
                 return;
             }
             showToast(`Access Group “${name}” committed.`, 'success');
             await load();
         } catch (e) {
             if (mutationMayHaveCommitted(e)) {
-                await holdPendingConfirmation(e.message);
+                await holdPendingConfirmation(e.message, groupSettled);
                 return;
             }
             showToast(e.message || 'The group change was not committed.', 'error', 9000);
@@ -10834,6 +10963,12 @@ function AppV23AccessControl() {
         while (occupied.has(groupID)) groupID = `${stem.slice(0, 60)}-${suffix++}`;
         const mutationKey = `group:${groupID}`;
         if (!beginMutation(mutationKey)) return;
+        const createdGroupSettled = next =>
+            (next?.groups || []).some(g => g.group_id === groupID);
+        const onCreatedGroupSettled = () => {
+            setNewGroupName('');
+            setSelectedGroupID(groupID);
+        };
         setGroupBusy(groupID);
         try {
             const initialMembers = selected?.enrollment_active ? [selected.agent_id] : [];
@@ -10844,7 +10979,7 @@ function AppV23AccessControl() {
                 expected_revision: 0,
             });
             if (result.status === 'confirmation_pending') {
-                await holdPendingConfirmation(result.error);
+                await holdPendingConfirmation(result.error, createdGroupSettled, onCreatedGroupSettled);
                 return;
             }
             setNewGroupName('');
@@ -10853,7 +10988,7 @@ function AppV23AccessControl() {
             setSelectedGroupID(groupID);
         } catch (e) {
             if (mutationMayHaveCommitted(e)) {
-                await holdPendingConfirmation(e.message);
+                await holdPendingConfirmation(e.message, createdGroupSettled, onCreatedGroupSettled);
                 return;
             }
             showToast(e.message || 'The group was not created.', 'error', 9000);
@@ -10876,6 +11011,8 @@ function AppV23AccessControl() {
         }
         const mutationKey = `group:${plan.group_id}`;
         if (!beginMutation(mutationKey)) return;
+        const directGroupSettled = next =>
+            (next?.groups || []).some(g => g.group_id === plan.group_id);
         setGroupBusy(plan.group_id);
         try {
             const result = await putAppV23AccessGroup(plan.group_id, {
@@ -10885,7 +11022,7 @@ function AppV23AccessControl() {
                 expected_revision: 0,
             });
             if (result.status === 'confirmation_pending') {
-                await holdPendingConfirmation(result.error);
+                await holdPendingConfirmation(result.error, directGroupSettled);
                 return;
             }
             showToast(`Access Group “${plan.name}” created on-chain at Read. Each owner keeps full control; widen the group only if its members should also write or modify.`, 'success', 8000);
@@ -10894,7 +11031,7 @@ function AppV23AccessControl() {
             setSelectedGroupID(plan.group_id);
         } catch (e) {
             if (mutationMayHaveCommitted(e)) {
-                await holdPendingConfirmation(e.message);
+                await holdPendingConfirmation(e.message, directGroupSettled);
                 return;
             }
             showToast(e.message || 'The shared Access Group was not created.', 'error', 9000);
@@ -10921,11 +11058,16 @@ function AppV23AccessControl() {
         )) return;
         const mutationKey = `group:${group.group_id}`;
         if (!beginMutation(mutationKey)) return;
+        const deletedGroupSettled = next =>
+            !(next?.groups || []).some(g => g.group_id === group.group_id);
+        const onDeletedGroupSettled = () => {
+            if (selectedGroupID === group.group_id) setSelectedGroupID('');
+        };
         setGroupBusy(group.group_id);
         try {
             const result = await deleteAppV23AccessGroup(group.group_id, Number(group.revision || 0));
             if (result.status === 'confirmation_pending') {
-                await holdPendingConfirmation(result.error);
+                await holdPendingConfirmation(result.error, deletedGroupSettled, onDeletedGroupSettled);
                 return;
             }
             showToast(`Access Group “${group.name}” deleted.`, 'success');
@@ -10933,7 +11075,7 @@ function AppV23AccessControl() {
             if (selectedGroupID === group.group_id) setSelectedGroupID('');
         } catch (e) {
             if (mutationMayHaveCommitted(e)) {
-                await holdPendingConfirmation(e.message);
+                await holdPendingConfirmation(e.message, deletedGroupSettled, onDeletedGroupSettled);
                 return;
             }
             showToast(e.message || 'The group was not deleted.', 'error', 9000);
@@ -17929,7 +18071,7 @@ function App() {
                 <span class="sidebar-brand">SAGE</span>
             </div>
             <div class="sidebar-section-label">Workspace</div>
-            <button class="sidebar-btn ${page === 'brain' ? 'active' : ''}" aria-current=${page === 'brain' ? 'page' : undefined} onClick=${() => navigate('brain')} title="Cerebrum - your brain home" aria-label="Cerebrum - your brain home"
+            <button class="sidebar-btn ${page === 'brain' ? 'active' : ''}" aria-current=${page === 'brain' ? 'page' : undefined} onClick=${() => navigate('brain')} aria-label="Cerebrum - your brain home"
                 data-tooltip-title="3D Brain" data-tooltip="Explore your memories as a living 3D brain. Select a memory to inspect its content and relationships." data-tooltip-placement="right">
                 ${icons.brain}
             </button>
@@ -17937,21 +18079,21 @@ function App() {
                     if (page !== 'explore') return navigate('overview');
                     if (!compactMenu) e.currentTarget.focus({preventScroll:true});
                     showPanel('readings');
-                }} title=${page === 'explore' ? 'Node health' : 'Overview - node control board'} aria-label=${page === 'explore' ? 'Node health' : 'Overview - node control board'}
+                }} aria-label=${page === 'explore' ? 'Node health' : 'Overview - node control board'}
                 data-tooltip-title="Node health" data-tooltip="See node health, consensus progress, local agents, federation links, and the memory engine at a glance." data-tooltip-placement="right">
                 ${icons.overview}
             </button>
-            <button class="sidebar-btn ${page === 'explore' ? 'active' : ''}" aria-current=${page === 'explore' ? 'page' : undefined} onClick=${() => navigate('explore')} title="Memory explorer" aria-label="Memory explorer"
+            <button class="sidebar-btn ${page === 'explore' ? 'active' : ''}" aria-current=${page === 'explore' ? 'page' : undefined} onClick=${() => navigate('explore')} aria-label="Memory explorer"
                 data-tooltip-title="Memory explorer" data-tooltip="Browse, inspect, and trace committed memories with map and timeline views." data-tooltip-placement="right">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
                     <circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 11l6-4M9 13l6 4"/>
                 </svg>
             </button>
-            <button class="sidebar-btn ${page === 'search' ? 'active' : ''}" aria-current=${page === 'search' ? 'page' : undefined} onClick=${() => navigate('search')} title="Search - find memories" aria-label="Search - find memories"
+            <button class="sidebar-btn ${page === 'search' ? 'active' : ''}" aria-current=${page === 'search' ? 'page' : undefined} onClick=${() => navigate('search')} aria-label="Search - find memories"
                 data-tooltip-title="Search" data-tooltip="Find, filter, inspect, tag, transfer, or forget memories across the whole node." data-tooltip-placement="right">
                 ${icons.search}
             </button>
-            <button class="sidebar-btn ${page === 'tasks' ? 'active' : ''}" aria-current=${page === 'tasks' ? 'page' : undefined} onClick=${() => navigate('tasks')} title="Tasks - task board + agent messages" aria-label="Tasks - task board + agent messages"
+            <button class="sidebar-btn ${page === 'tasks' ? 'active' : ''}" aria-current=${page === 'tasks' ? 'page' : undefined} onClick=${() => navigate('tasks')} aria-label="Tasks - task board + agent messages"
                 data-tooltip-title="Tasks & messages" data-tooltip="Track work through the task board and send or monitor local agent-to-agent pipeline messages." data-tooltip-placement="right">
                 ${icons.tasks}
             </button>
@@ -17959,30 +18101,30 @@ function App() {
                     if (page !== 'explore') return navigate('import');
                     if (!compactMenu) e.currentTarget.focus({preventScroll:true});
                     showPanel('import');
-                }} title="Import - ingest conversation exports" aria-label="Import - ingest conversation exports"
+                }} aria-label="Import - ingest conversation exports"
                 data-tooltip-title="Import" data-tooltip="Bring in ChatGPT, Claude, Gemini, JSONL backups, and other conversation exports as structured memories." data-tooltip-placement="right">
                 ${icons.import}
             </button>
             <div class="sidebar-section-label">Network</div>
-            <button class="sidebar-btn ${page === 'network' ? 'active' : ''}" aria-current=${page === 'network' ? 'page' : undefined} onClick=${() => navigate('network')} title="Agents - your agents, RBAC and validator quorum" aria-label="Agents - your agents, RBAC and validator quorum"
+            <button class="sidebar-btn ${page === 'network' ? 'active' : ''}" aria-current=${page === 'network' ? 'page' : undefined} onClick=${() => navigate('network')} aria-label="Agents - your agents, RBAC and validator quorum"
                 data-tooltip-title="Agents" data-tooltip="Manage the AI identities on this node: roles, domain permissions, keys, activity, and validator participation." data-tooltip-placement="right">
                 ${icons.network}
             </button>
-            <button class="sidebar-btn ${page === 'access' ? 'active' : ''}" aria-current=${page === 'access' ? 'page' : undefined} onClick=${() => navigate('access')} title="Access Controls - agent permissions" aria-label="Access Controls - agent permissions"
+            <button class="sidebar-btn ${page === 'access' ? 'active' : ''}" aria-current=${page === 'access' ? 'page' : undefined} onClick=${() => navigate('access')} aria-label="Access Controls - agent permissions"
                 data-tooltip-title="Access Controls" data-tooltip="Review and change each local agent's domain permissions, clearance, and visibility." data-tooltip-placement="right">
                 ${icons.access}
             </button>
-            <button class="sidebar-btn ${page === 'federation' ? 'active' : ''}" aria-current=${page === 'federation' ? 'page' : undefined} onClick=${() => navigate('federation')} title="Federation - connect your whole node to another SAGE" aria-label="Federation - connect your whole node to another SAGE"
+            <button class="sidebar-btn ${page === 'federation' ? 'active' : ''}" aria-current=${page === 'federation' ? 'page' : undefined} onClick=${() => navigate('federation')} aria-label="Federation - connect your whole node to another SAGE"
                 data-tooltip-title="Federation" data-tooltip="Connect this entire SAGE brain to another independent node with human-verified trust, scoped domains, and revocable access." data-tooltip-placement="right">
                 ${icons.federation}
             </button>
             <div class="sidebar-section-label">System</div>
-            <button class="sidebar-btn ${page === 'settings' ? 'active' : ''}" aria-current=${page === 'settings' ? 'page' : undefined} onClick=${() => navigate('settings')} title="Settings - node configuration" aria-label="Settings - node configuration"
+            <button class="sidebar-btn ${page === 'settings' ? 'active' : ''}" aria-current=${page === 'settings' ? 'page' : undefined} onClick=${() => navigate('settings')} aria-label="Settings - node configuration"
                 data-tooltip-title="Settings" data-tooltip="Configure connections, semantic recall, encryption, maintenance, backups, updates, and accessibility preferences." data-tooltip-placement="right">
                 ${icons.settings}
             </button>
             <div style="flex:1;"></div>
-            <button class="sidebar-btn" onClick=${() => openHelp(page === 'explore' ? 'explore' : null)} title="Help - open the CEREBRUM guide" aria-label="Help - open the CEREBRUM guide"
+            <button class="sidebar-btn" onClick=${() => openHelp(page === 'explore' ? 'explore' : null)} aria-label="Help - open the CEREBRUM guide"
                 data-tooltip-title="Help" data-tooltip="Open the built-in guide for setup, memories, agents, security, federation, and troubleshooting." data-tooltip-placement="right">
                 ${icons.help}
             </button>
@@ -18064,8 +18206,6 @@ function App() {
                 </div>
             `}
             <${UpdateBanner} onOpenUpdates=${openUpdateSettings} />
-            <${HealthBar} paused=${showOnboarding !== false || showHelp} />
-            ${page !== 'explore' && html`<${ChainActivityLog} sse=${sseRef.current} />`}
 
             ${page === 'overview' && html`<${OverviewPage} sse=${sseRef.current} />`}
             ${page === 'explore' && sseClient && html`
@@ -18098,6 +18238,9 @@ function App() {
             ${page === 'access' && html`<${NetworkPage} key=${`access-route-${hashRouteRevision}`} sse=${sseRef.current} accessMode=${true} />`}
             ${page === 'federation' && html`<${FederationPage} sse=${sseRef.current} />`}
             ${page === 'settings' && html`<${SettingsPage} onRunSetup=${reviewSetup} requestedTab=${settingsTabRequest} />`}
+
+            ${page !== 'explore' && html`<${ChainActivityLog} sse=${sseRef.current} />`}
+            <${HealthBar} paused=${showOnboarding !== false || showHelp} />
         </main>
         ${showHelp && html`<${HelpOverlay} textSize=${textSize} onClose=${() => setShowHelp(false)} initialSection=${helpSection} />`}
         <${BrainSpotlight} open=${showSpotlight} onClose=${() => setShowSpotlight(false)}
@@ -21607,10 +21750,14 @@ function FederationPage({ navigation, target, sse, onJoinNetwork } = {}) {
                             aria-controls=${`fed-connection-${c.remote_chain_id}`}
                             onClick=${() => { setAgentReview(null); setOpenChain(openChain === c.remote_chain_id ? '' : c.remote_chain_id); }}>
                             <span class="fed-conn-status ${routeUsable ? (c.sharing_paused ? 'paused' : 'on') : (routeView.tone === 'danger' ? 'blocked' : 'off')}"></span>
-                            <span class="fed-conn-name">${c.peer_name || 'Other SAGE'}</span>
-                            ${discoveryLabel && html`<span class="fed-conn-badge ${summary.mode === 'all' ? '' : 'narrowed'}">${discoveryLabel}</span>`}
-                            <span class="fed-conn-role">${role}</span>
-                            <span class="fed-conn-meta muted">${c.sharing_paused && routeUsable ? 'sharing paused · pairing preserved' : routeDetail}</span>
+                            <span class="fed-conn-body">
+                                <span class="fed-conn-head">
+                                    <span class="fed-conn-name">${c.peer_name || 'Other SAGE'}</span>
+                                    ${discoveryLabel && html`<span class="fed-conn-badge ${summary.mode === 'all' ? '' : 'narrowed'}">${discoveryLabel}</span>`}
+                                    <span class="fed-conn-role">${role}</span>
+                                </span>
+                                <span class="fed-conn-meta muted">${c.sharing_paused && routeUsable ? 'sharing paused · pairing preserved' : routeDetail}</span>
+                            </span>
                             <span class="fed-conn-chev">${openChain === c.remote_chain_id ? '▾' : '▸'}</span>
                         </button>
                         <button class="btn fed-conn-off ${!routeUsable || c.sharing_paused ? 'btn-primary' : ''}"
@@ -21670,7 +21817,7 @@ function FederationPage({ navigation, target, sse, onJoinNetwork } = {}) {
                 </div><p class="fed-onboarding-note">Already paired? Use your existing connection above. A laptop can move between networks without pairing again.</p>
             </section>`}
 
-            ${liveConns.length > 0 && html`<details class="fed-collapsible">
+            ${liveConns.length > 0 && html`<details class="fed-collapsible" open>
                 <summary>
                     <span><strong>Explore agents</strong><small class="muted">See listed agents by network, check messaging contacts and review memory sharing.</small></span>
                 </summary>

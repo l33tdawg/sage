@@ -1,4 +1,4 @@
-Reconciled against SAGE v12.0.0-rc.3 code. Cite file:line or file + symbol when behavior is non-obvious.
+Reconciled against SAGE v12.0.0-rc.5 code. Cite file:line or file + symbol when behavior is non-obvious.
 
 # Message and Reply Lifecycle — who can see a reply, and where
 

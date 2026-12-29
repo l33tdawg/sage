@@ -15,8 +15,9 @@ try {
   await button("Federated networks").click();
   const explore = page.locator("summary").filter({ hasText: "Explore agents" });
   if (stage === "reconnected") {
-    await explore.press("Enter");
+    await explore.waitFor();
     const board = page.locator(".fed-connectome");
+    if (!(await board.isVisible())) await explore.press("Enter");
     await board.getByRole("button", { name: "List", exact: true }).click();
     const log = board.locator(".fc-activity");
     for (const state of ["received", "delivered"]) {
