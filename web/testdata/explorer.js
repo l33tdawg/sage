@@ -178,7 +178,7 @@
       location.reload();
       return;
     }
-    if (location.hash === "#/brain") {
+    if (!location.hash || location.hash === "#/" || location.hash === "#/brain") {
       find(".mx-menu")?.click();
       (await until("Memory explorer", () => find('[aria-label="Memory explorer"]'))).click();
     }

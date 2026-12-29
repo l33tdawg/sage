@@ -470,15 +470,15 @@ if args[3] == "reinstall", ProcessInfo.processInfo.environment["SAGE_CHECK_EXPLO
     guard let fixture = readLine(), fixture.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
     else { fail("Missing disposable fixture") }
     unlockFixture(fixture)
-    press("Task board", dismissWelcome: true)
+    press("Memory explorer", dismissWelcome: true)
+    press("Task board")
     press("View ownership")
     checkEnabled("Open board card")
     press("Lock CEREBRUM")
     unlockFixture(fixture)
+} else {
+    press("Memory explorer", dismissWelcome: true)
 }
-// Explorer is the default v12 landing view; dismiss any first-run welcome sheet if shown.
-press("Quick tour", dismissWelcome: true)
-press("End tour")
 checkEnabled("Quick tour")
 checkMaintenanceMenu()
 if args[3] == "reinstall" {
