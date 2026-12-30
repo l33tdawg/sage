@@ -568,7 +568,6 @@ html.sage-native-macos .top-bar:has(.mx-menu) {
     .top-bar { padding-inline: 12px; gap: 8px; }
     .top-bar h1 { flex: 1; }
     .top-bar .spacer { display: none; }
-    .zoom-large .top-bar .sage-version { display: none; }
 }
 
 /* Brain canvas */
@@ -6470,7 +6469,6 @@ input[type="range"]::-moz-range-thumb {
     }
     .top-bar .spacer { flex: 1 1 0; min-width: 0; }
     .topbar-sep, .topbar-page { display: none; }
-    .sage-version { margin-left: 4px; padding-left: 5px; padding-right: 5px; }
     .lock-btn { flex: none; width: 28px; height: 28px; margin-right: 0; }
     .text-size-toggle { flex: none; gap: 0; margin-right: 0; }
     .text-size-btn { padding-left: 5px; padding-right: 5px; }
@@ -6500,10 +6498,6 @@ input[type="range"]::-moz-range-thumb {
     .fed-qr-lightbox-canvas img, .fed-qr-lightbox-canvas canvas { max-width: calc(100vw - 48px); max-height: calc(100vh - 164px); }
     .fed-compare { padding: 16px; }
     .fed-compare-input { font-size: 23px; letter-spacing: 5px; padding: 10px 6px; }
-}
-
-@media (max-width: 480px) {
-    .sage-version { display: none; }
 }
 
 @media (max-height: 760px) {
@@ -6578,11 +6572,11 @@ input[type="range"]::-moz-range-thumb {
 .fed-landing-sub { font-size: 13px; line-height: 1.5; margin: 4px 0 8px; }
 .fed-compare-back { margin-top: 14px; width: 100%; font-size: 13px; }
 
-/* Release badge & brand prefix in .top-bar h1: preserved in DOM for accessibility &
-   automated checks while displaying a clean native macOS window title. */
+/* Brand prefix & breadcrumb separator in .top-bar h1: preserved in DOM for
+   accessibility & automated checks while displaying a clean native macOS
+   window title followed by the installed version pill and live process pill. */
 .topbar-brand,
-.topbar-sep,
-.top-bar h1 .sage-version {
+.topbar-sep {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -6593,20 +6587,93 @@ input[type="range"]::-moz-range-thumb {
     white-space: nowrap;
     border: 0;
 }
-.sage-version {
-    display: inline-block; font-size: 10.5px; font-weight: 500; letter-spacing: 0.01em;
-    font-family: var(--mono);
-    color: var(--text-muted); background: var(--overlay-weak);
-    border: 1px solid var(--border); border-radius: 6px;
-    padding: 1px 7px; margin-left: 6px; vertical-align: middle;
+.top-bar h1 {
+    gap: 7px;
 }
 .topbar-page {
+    order: 1;
     font-size: 13.5px;
     font-weight: 600;
     color: var(--text);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+.sage-version {
+    order: 2;
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    font-size: 10.5px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.3;
+    color: var(--text-muted);
+    background: var(--overlay-weak);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 2px 7px;
+}
+.topbar-telemetry {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--overlay-weak);
+    color: var(--text-secondary);
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.topbar-telemetry:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-light);
+    color: var(--text);
+}
+.topbar-telemetry:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+.topbar-telemetry-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+.topbar-telemetry-k {
+    color: var(--text-muted);
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+}
+.topbar-telemetry-sep {
+    color: var(--text-muted);
+    opacity: 0.65;
+}
+@media (max-width: 1220px) {
+    .zoom-large .top-bar .topbar-telemetry { display: none; }
+}
+@media (max-width: 1020px) {
+    .top-bar .topbar-telemetry { display: none; }
+}
+@media (min-width: 561px) and (max-width: 900px) {
+    .zoom-large .top-bar .sage-version { display: none; }
+}
+@media (max-width: 560px) {
+    .top-bar .sage-version { padding-left: 5px; padding-right: 5px; }
+}
+@media (max-width: 480px) {
+    .top-bar .sage-version { display: none; }
 }
 
 /* ============================================================================

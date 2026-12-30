@@ -3333,7 +3333,7 @@ os._exit(0 if mode == "drain" else 3)
         let matching = control::StatusError::Incompatible {
             message: "version skew".into(),
             version_mismatch: true,
-            daemon_version: Some("12.0.0-rc.8".into()),
+            daemon_version: Some("12.0.0-rc.9".into()),
             instance_generation: Some("gD-4TTFUwkwhDaCViUyjTC8CQD0LMErnxItv_ADZ1FA".into()),
             daemon_state: Some(control::DaemonState::Ready),
             browser_origin: Some(Box::new(Url::parse("http://127.0.0.1:8080").unwrap())),
@@ -3342,7 +3342,7 @@ os._exit(0 if mode == "drain" else 3)
         let missing = control::StatusError::Incompatible {
             message: "version skew".into(),
             version_mismatch: true,
-            daemon_version: Some("12.0.0-rc.8".into()),
+            daemon_version: Some("12.0.0-rc.9".into()),
             instance_generation: Some("gD-4TTFUwkwhDaCViUyjTC8CQD0LMErnxItv_ADZ1FA".into()),
             daemon_state: Some(control::DaemonState::Ready),
             browser_origin: Some(Box::new(Url::parse("http://127.0.0.1:8080").unwrap())),

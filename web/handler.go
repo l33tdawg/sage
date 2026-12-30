@@ -5163,6 +5163,7 @@ func (h *DashboardHandler) handleHealth(w http.ResponseWriter, r *http.Request) 
 	health["signer_fences"] = signerFenceHealth(h.isCEREBRUMReadRequest(r))
 	if h.isCEREBRUMReadRequest(r) {
 		health["memory_gate"] = h.memoryGateStatus()
+		health["process"] = sampleProcessStats()
 	} else {
 		health["memory_gate"] = map[string]any{"enabled": h.memoryGate.Load() != nil}
 	}
