@@ -582,10 +582,14 @@ impl InnerWebView {
         None
       };
 
+      let has_new_window_handler =
+        cfg!(target_os = "macos") && attributes.new_window_req_handler.is_some();
+
       let navigation_policy_delegate = WryNavigationDelegate::new(
         webview.clone(),
         pending_scripts.clone(),
         has_download_handler,
+        has_new_window_handler,
         attributes.navigation_handler,
         download_delegate.clone(),
         attributes.on_page_load_handler,

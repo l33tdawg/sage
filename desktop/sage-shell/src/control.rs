@@ -47,6 +47,12 @@ pub enum StatusError {
     Incompatible {
         message: String,
         version_mismatch: bool,
+        #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+        daemon_version: Option<String>,
+        #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+        instance_generation: Option<String>,
+        #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+        daemon_state: Option<DaemonState>,
         browser_origin: Option<Box<url::Url>>,
         startup_proof: Option<String>,
     },
@@ -104,6 +110,9 @@ pub fn status_for_bundle(
         serde_json::from_slice(&response).map_err(|error| StatusError::Incompatible {
             message: error.to_string(),
             version_mismatch: false,
+            daemon_version: None,
+            instance_generation: None,
+            daemon_state: None,
             browser_origin: None,
             startup_proof: None,
         })?;
@@ -125,6 +134,9 @@ fn validate_for_bundle(status: &Status, require_exact_release: bool) -> Result<(
     }
     Err(StatusError::Incompatible {
         version_mismatch: contract.is_ok(),
+        daemon_version: Some(status.daemon_version.clone()),
+        instance_generation: contract.is_ok().then(|| status.instance_generation.clone()),
+        daemon_state: Some(status.state),
         message: contract
             .err()
             .unwrap_or_else(|| "unsupported SAGE daemon version".into()),
@@ -202,6 +214,12 @@ fn supported_daemon_version_for_bundle(value: &str, require_exact_release: bool)
         return true;
     }
     compatible_release_for_bundle(value, env!("CARGO_PKG_VERSION"), require_exact_release)
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn is_valid_v12_release(value: &str) -> bool {
+    let normalized = value.strip_prefix('v').unwrap_or(value);
+    compatible_release_for_bundle(normalized, normalized, true)
 }
 
 #[cfg_attr(not(test), allow(dead_code))]

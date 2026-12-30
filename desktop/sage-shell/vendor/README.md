@@ -13,15 +13,24 @@ index, is:
 Only these source files differ from that archive:
 
 - `src/wkwebview/mod.rs`: return `Error::Io` when `WKWebView.URL` or its
-  `absoluteString` is nil.
-- `src/wkwebview/navigation.rs`: cancel a navigation with a nil request URL or
-  `absoluteString`, invoking its decision handler once before returning; enforce
-  `navigation_policy_function` before permitting `shouldPerformDownload` actions;
-  and guard `/v1/dashboard/export` response policy handling.
+  `absoluteString` is nil, and pass `has_new_window_handler` to
+  `WryNavigationDelegate`.
+- `src/wkwebview/navigation.rs` and `src/wkwebview/class/wry_navigation_delegate.rs`:
+  cancel a navigation with a nil request URL or `absoluteString`, invoking its
+  decision handler once before returning; defer non-download new-window requests
+  (`action.targetFrame().is_none()`, e.g. `target="_blank"`) to
+  `WKUIDelegate`'s `new_window_req_handler` on macOS using
+  `_WKNavigationActionPolicyAllowWithoutTryingAppLink` (`Allow + 2`) so
+  Universal Links cannot bypass `on_new_window` (and failing closed when no
+  handler is installed or on iOS); enforce `navigation_policy_function` before
+  permitting `shouldPerformDownload` actions; and guard `/v1/dashboard/export`
+  response policy handling.
 - `src/wkwebview/class/wry_web_view_ui_delegate.rs`: return `None` instead of
   panicking across FFI when `request.URL`, `absoluteString`, `webview.window`,
-  or `current_window.screen` is nil in `create_web_view_for_navigation_action`;
-  and restrict `request_media_capture_permission` to prompt only for
+  or `current_window.screen` is nil in `create_web_view_for_navigation_action`
+  (resolving `webview.window()` / `screen()` lazily only on
+  `NewWindowResponse::Allow` so `Deny` handlers work offscreen); and restrict
+  `request_media_capture_permission` to prompt only for
   `WKMediaCaptureType::Camera` on loopback `http` origins (`127.0.0.1`,
   `localhost`, `::1`, `[::1]`) while denying microphone and remote origins.
 - `src/wkwebview/download.rs` and `src/wkwebview/class/wry_download_delegate.rs`:
