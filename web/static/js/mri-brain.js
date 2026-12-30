@@ -1956,7 +1956,9 @@ export function mountMriBrain(container, opts = {}) {
     if (returnFocus) $('.b-rot').focus({ preventScroll: true });
   }
 
-  function initializeGraph(data, requestDomain = currentDomain, requestEpoch) {
+  let pendingInitialDomain = null;
+  let pendingInitialEpoch = undefined;
+  function initializeGraph(data) {
     if (disposed) return;
     clearTimeout(graphRetryTimer);
     resetGraphRetry();
@@ -1978,7 +1980,7 @@ export function mountMriBrain(container, opts = {}) {
     rendered = data;
     renderedMode = mode;
     renderedSignature = nextSig;
-    graphLoads.setCache?.(mode, requestDomain, cleanSnapshot, nextSig, requestEpoch);
+    graphLoads.setCache?.(mode, pendingInitialDomain, cleanSnapshot, nextSig, pendingInitialEpoch);
     if (mode === 'connectome') selectedSnapshotAt = Date.now();
     reportGraphAvailability('ready');
     watchGraph();
@@ -2223,7 +2225,9 @@ export function mountMriBrain(container, opts = {}) {
     const requestEpoch = graphLoads.cacheEpoch?.(request.mode);
     fetchActive(request.mode).then(d => {
       if (disposed || !graphLoads.isCurrent(request, mode)) return;
-      initializeGraph(d, requestDomain, requestEpoch);
+      pendingInitialDomain = requestDomain;
+      pendingInitialEpoch = requestEpoch;
+      initializeGraph(d);
       // Deep-link: auto-bloom a requested agent's lobe on first connectome paint.
       if (focusAgent && !autoBloomed && mode === 'connectome' && rendered) {
         const target = rendered.nodes.find(nd => nd.isNeuron && (nd.agent_id || nd.id) === focusAgent);
