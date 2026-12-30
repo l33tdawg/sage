@@ -10287,23 +10287,55 @@ input[type="range"]::-moz-range-thumb {
     border: 0;
     border-radius: 0;
     flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     background: var(--bg-deep);
 }
 .fed-stage-connectome .fc-heading {
-    padding: 16px 20px 12px;
+    padding: 12px 20px 10px;
 }
 .fed-stage-connectome .fc-heading h2 {
-    font-size: 19px;
-    margin: 4px 0;
+    font-size: 18px;
+    margin: 3px 0;
 }
 .fed-stage-connectome .fc-toolbar {
-    padding: 10px 20px;
+    padding: 8px 20px;
 }
-.fed-stage-connectome .fc-workspace {
-    flex: 1;
-    min-height: 460px;
+.fed-stage-connectome .fc-directory-scope {
+    padding: 8px 20px;
+}
+.fed-stage-connectome .fc-metrics > div {
+    padding: 8px 16px;
+}
+@media (min-width: 900px) {
+    .fed-stage-connectome .fc-workspace {
+        flex: 1;
+        min-height: 360px;
+        overflow: hidden;
+    }
+    .fed-stage-connectome .fc-map-area {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        height: 100%;
+    }
+    .fed-stage-connectome .fc-map {
+        flex: 1;
+        min-height: 0;
+        height: 100%;
+    }
+    .fed-stage-connectome .fc-map > svg {
+        width: 100%;
+        height: 100%;
+        min-height: 0;
+    }
+    .fed-stage-connectome .fc-inspector {
+        max-height: none;
+        height: 100%;
+        min-height: 0;
+        overflow-y: auto;
+    }
 }
 .fed-stage-peer-wrap {
     display: flex;

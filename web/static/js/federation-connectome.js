@@ -534,9 +534,20 @@ export function FederationConnectome({ Tour, Evidence, LocalMessages, sse, conne
     // Preserve readable hit targets: fit the cluster extents, then let users
     // focus/zoom. Never stack six clusters or hundreds of agent targets.
     const halfWidth = spatial ? (nodes.length <= 2 ? 540 : 760) : Math.max(600, ...nodes.map(n => Math.abs(n.x - 600) + 185));
-    const halfHeight = spatial ? (nodes.length <= 2 ? 355 : nodes.length === 3 ? 445 : 745) : Math.max(380, ...nodes.map(n => Math.abs(n.y - 380) + 225));
-    const fitHeight = spatial ? Math.max(halfHeight, ...nodes.map(n => Math.abs(n.y - 380) + 225 * n.scale)) : halfHeight;
-    const mapViewBox = `${600-halfWidth} ${380-fitHeight} ${halfWidth*2} ${fitHeight*2}`;
+    const maxOrbit = nodes.length <= 1 ? 0 : nodes.length === 2 ? 238 : 485;
+    const sinPitch = Math.sin(angle.pitch), cosPitch = Math.cos(angle.pitch);
+    const sBack = 2100 / (2100 + maxOrbit * cosPitch);
+    const sFront = 2100 / (2100 - maxOrbit * cosPitch);
+    const spatialTop = 380 - maxOrbit * sinPitch * sBack - 195 * sBack;
+    const spatialBottom = 380 + maxOrbit * sinPitch * sFront + 280 * sFront;
+    const viewCenterY = spatial ? (spatialTop + spatialBottom) / 2 : 380;
+    const halfHeight = spatial
+        ? Math.max(nodes.length <= 2 ? 355 : nodes.length === 3 ? 445 : 540, (spatialBottom - spatialTop) / 2 + 65)
+        : Math.max(380, ...nodes.map(n => Math.abs(n.y - 380) + 225));
+    const fitHeight = spatial
+        ? Math.max(halfHeight, ...nodes.map(n => Math.max(viewCenterY - (n.y - 195 * n.scale), (n.y + 280 * n.scale) - viewCenterY)))
+        : halfHeight;
+    const mapViewBox = `${600-halfWidth} ${viewCenterY-fitHeight} ${halfWidth*2} ${fitHeight*2}`;
     // Names are fitted once per node, not per render pass: the circle is 47px
     // in a fixed viewBox, so the label is a property of the identity, not of the
     // current zoom or camera.
@@ -577,7 +588,7 @@ export function FederationConnectome({ Tour, Evidence, LocalMessages, sse, conne
     const center = spatial && !retired && nodes.find(n => n.id === flight);
     const zoom = camera.zoom * (center ? fitHeight / (235 * center.scale) : 1);
     const tx = camera.x + 600 - (center?.x ?? 600) * zoom;
-    const ty = camera.y + 380 - (center?.y ?? 380) * zoom;
+    const ty = camera.y + viewCenterY - (center?.y ?? viewCenterY) * zoom;
     const fit = () => { fly(null); setAngle(homeAngle); setCamera(homeCamera); };
     const select = (node, agent) => {
         if (spatial && view === 'graph') { fly(node.id); setCamera(homeCamera); }

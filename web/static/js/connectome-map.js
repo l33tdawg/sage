@@ -451,3 +451,149 @@ export function synapsePlasticity(lastFiredISO, now, opts = {}) {
   if (age <= 0) return 1;                       // fired now (or clock skew) → full strength
   return floor + (1 - floor) * Math.pow(0.5, age / halfLifeMs);
 }
+
+// Defensive snapshot clone for per-mode MRI graph caching. ForceGraph3D mutates
+// node objects with Three.js handles (__threeObj, __lineObj), coordinates (x/y/z,
+// fx/fy/fz, vx/vy/vz), and replaces link endpoints with object references; focus
+// mode appends transient _added nodes and 'focus' / 'engram-bridge' links.
+// Stripping those runtime fields guarantees cached snapshots stay pure and
+// deterministic coordinates + ages recompute cleanly on every restore.
+const STRIPPED_NODE_KEYS = new Set([
+  'vx', 'vy', 'vz', 'x', 'y', 'z', 'fx', 'fy', 'fz', 'index', '_bornAt', '_age', '_fresh', '_added',
+]);
+const STRIPPED_LINK_KEYS = new Set(['_firedAt', 'index']);
+
+function linkEndpointId(endpoint) {
+  return endpoint && typeof endpoint === 'object' ? endpoint.id : endpoint;
+}
+
+export function cloneGraphSnapshot(d) {
+  if (!d || typeof d !== 'object') return { live: true, nodes: [], links: [], total: 0, domainCounts: null, domainLast: null };
+  const nodes = Array.isArray(d.nodes) ? d.nodes
+    .filter(n => n && !n._added && !n._engram && !n.isEngram)
+    .map(n => {
+      const copy = {};
+      for (const key of Object.keys(n)) {
+        if (key.startsWith('__') || STRIPPED_NODE_KEYS.has(key)) continue;
+        copy[key] = n[key];
+      }
+      return copy;
+    }) : [];
+  const links = Array.isArray(d.links) ? d.links
+    .filter(l => l && l.link_type !== 'focus' && l.link_type !== 'engram-bridge')
+    .map(l => {
+      const copy = {};
+      for (const key of Object.keys(l)) {
+        if (key.startsWith('__') || STRIPPED_LINK_KEYS.has(key)) continue;
+        copy[key] = (key === 'source' || key === 'target') ? linkEndpointId(l[key]) : l[key];
+      }
+      return copy;
+    }) : [];
+  const out = {
+    ...d,
+    nodes,
+    links,
+    domainCounts: d.domainCounts ? { ...d.domainCounts } : null,
+    domainLast: d.domainLast ? { ...d.domainLast } : null,
+  };
+  return out;
+}
+
+// Deterministic canonical signature for stale-while-revalidate no-op diffing.
+// Uses JSON serialization over canonical arrays so arbitrary labels or domain
+// keys can never collide on delimiters. Includes domainLast and neuron degree.
+export function snapshotSignature(d) {
+  if (!d || typeof d !== 'object') return '';
+  const nodes = Array.isArray(d.nodes) ? d.nodes : [];
+  const links = Array.isArray(d.links) ? d.links : [];
+  const counts = d.domainCounts
+    ? Object.keys(d.domainCounts).sort().map(k => [k, d.domainCounts[k]])
+    : null;
+  const last = d.domainLast
+    ? Object.keys(d.domainLast).sort().map(k => [k, d.domainLast[k]])
+    : null;
+  const nodeSig = nodes.map(n => [
+    n.id ?? '', n.domain ?? '', n.label ?? '', n.status ?? '',
+    n.corroboration_count ?? 0, n.confidence ?? '', n.memory_type ?? '',
+    n.created_at ?? '', n.agent_id ?? '', n.role ?? '', n.agent_domain ?? '',
+    n._deg ?? '', n._w ?? '', n._incoming ?? '', n._outgoing ?? '', n._peers ?? '', n._activity ?? '',
+  ]);
+  const linkSig = links.map(l => [
+    linkEndpointId(l.source) ?? '', linkEndpointId(l.target) ?? '',
+    l.link_type ?? '', l.count ?? '', l.last_fired ?? '',
+  ]);
+  return JSON.stringify([d.total ?? 0, counts, last, nodeSig, linkSig]);
+}
+
+// Security-safe per-mount graph snapshot cache keyed by (mode, domain).
+// Never shared across mountMriBrain instances; bounded TTL + entry cap; tracks
+// per-mode invalidation epochs so an in-flight fetch started before an SSE
+// mutation or revocation cannot re-populate stale data into the cache.
+export function createGraphSnapshotCache({ ttlMs = 300000, maxEntries = 4, now = Date.now } = {}) {
+  const entries = new Map();
+  const epochs = Object.create(null);
+  const getEpoch = mode => epochs[mode] || 0;
+  const bumpEpoch = mode => { epochs[mode] = (epochs[mode] || 0) + 1; };
+  const keyOf = (mode, domain) => `${mode}\u0000${mode === 'memory' ? (domain || '') : ''}`;
+  const freshEntry = (mode, domain) => {
+    const key = keyOf(mode, domain);
+    const entry = entries.get(key);
+    if (!entry) return null;
+    if (now() - entry.cachedAt >= ttlMs) {
+      entries.delete(key);
+      return null;
+    }
+    return entry;
+  };
+  return {
+    epoch(mode) {
+      return getEpoch(mode);
+    },
+    peek(mode, domain) {
+      return !!freshEntry(mode, domain);
+    },
+    get(mode, domain) {
+      const entry = freshEntry(mode, domain);
+      if (!entry) return null;
+      return {
+        data: cloneGraphSnapshot(entry.data),
+        cachedAt: entry.cachedAt,
+        signature: entry.signature,
+      };
+    },
+    set(mode, domain, cleanData, signature, expectedEpoch) {
+      if (expectedEpoch !== undefined && expectedEpoch !== getEpoch(mode)) return false;
+      const key = keyOf(mode, domain);
+      const data = cloneGraphSnapshot(cleanData);
+      entries.delete(key);
+      entries.set(key, {
+        mode,
+        data,
+        cachedAt: now(),
+        signature: signature || snapshotSignature(data),
+      });
+      while (entries.size > maxEntries) {
+        const oldestKey = entries.keys().next().value;
+        entries.delete(oldestKey);
+      }
+      return true;
+    },
+    delete(mode, domain) {
+      bumpEpoch(mode);
+      entries.delete(keyOf(mode, domain));
+    },
+    clear(modeFilter) {
+      if (!modeFilter) {
+        bumpEpoch('memory');
+        bumpEpoch('connectome');
+        for (const k of Object.keys(epochs)) bumpEpoch(k);
+        entries.clear();
+        return;
+      }
+      bumpEpoch(modeFilter);
+      for (const [key, entry] of entries) {
+        if (entry.mode === modeFilter) entries.delete(key);
+      }
+    },
+  };
+}

@@ -225,10 +225,49 @@
   font:
     14px/1.5 -apple-system,
     BlinkMacSystemFont,
+    "SF Pro Text",
     "Segoe UI",
     sans-serif;
   --line: var(--border);
   --muted: var(--text-muted);
+  --mx-stage-bg: radial-gradient(960px 620px at 56% 24%, #18181b 0%, #111113 68%);
+  --mx-stage-hint: #b8b8c0;
+  --mx-glass-bg: rgba(24, 24, 27, 0.74);
+  --mx-glass-hover: rgba(44, 44, 48, 0.88);
+  --mx-glass-border: rgba(255, 255, 255, 0.18);
+  --mx-glass-text: #f5f5f7;
+  --mx-pin-bg: rgba(24, 24, 27, 0.88);
+  --mx-pin-hover: rgba(46, 46, 52, 0.94);
+  --mx-signal-recent: #7affdd;
+  --mx-shadow-lg: 0 24px 72px rgba(0, 0, 0, 0.45);
+}
+:root[data-theme="light"] .memory-explorer {
+  --mx-stage-bg: radial-gradient(960px 620px at 56% 24%, #ffffff 0%, #f5f5f7 70%);
+  --mx-stage-hint: #48484f;
+  --mx-glass-bg: rgba(255, 255, 255, 0.84);
+  --mx-glass-hover: rgba(255, 255, 255, 0.96);
+  --mx-glass-border: rgba(0, 0, 0, 0.18);
+  --mx-glass-text: #1d1d1f;
+  --mx-pin-bg: rgba(255, 255, 255, 0.92);
+  --mx-pin-hover: #ffffff;
+  --mx-signal-recent: #00875a;
+  --mx-shadow-lg: 0 20px 56px rgba(0, 0, 0, 0.14);
+}
+@media (prefers-contrast: more) {
+  :root .memory-explorer,
+  :root[data-theme="light"] .memory-explorer {
+    --mx-stage-bg: var(--bg-deep);
+    --mx-stage-hint: var(--text);
+    --mx-glass-bg: var(--bg-elevated);
+    --mx-glass-hover: var(--bg-hover);
+    --mx-glass-border: var(--border);
+    --mx-glass-text: var(--text);
+    --mx-pin-bg: var(--bg-elevated);
+    --mx-pin-hover: var(--bg-hover);
+  }
+  :root[data-theme="light"] .memory-explorer .mx-viewbar button[aria-pressed="true"] {
+    border-color: var(--border-light);
+  }
 }
 .memory-explorer > * {
   max-width: 1480px;
@@ -442,7 +481,7 @@
   border-radius: 4px;
 }
 .mx-divider:is(:hover, :focus-visible, :active)::after {
-  background: #358bff;
+  background: var(--primary);
 }
 .memory-explorer .mx-divider:focus-visible {
   outline: none;
@@ -640,15 +679,21 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.memory-explorer .mx-item:hover {
+  background: var(--bg-hover);
+}
 .memory-explorer .mx-item[aria-pressed="true"] {
-  background: color-mix(in srgb, #358bff 15%, transparent);
-  box-shadow: inset 3px 0 #358bff;
+  background: color-mix(in srgb, var(--primary) 15%, var(--bg-elevated));
+  box-shadow: inset 3px 0 var(--primary);
+}
+.memory-explorer .mx-item[aria-pressed="true"] small {
+  color: var(--text-dim);
 }
 .mx-map {
   height: clamp(330px, 46vh, 630px);
   position: relative;
-  background: radial-gradient(ellipse at center, #143c58, #081726 72%);
-  color: white;
+  background: var(--mx-stage-bg);
+  color: var(--mx-glass-text);
 }
 .mx-map canvas {
   display: block;
@@ -663,11 +708,12 @@
 .mx-map span,
 .mx-map p {
   position: absolute;
-  top: 16px;
-  left: 18px;
+  top: 14px;
+  left: 16px;
   pointer-events: none;
-  color: #ceebff;
-  font-size: 13px;
+  color: var(--mx-stage-hint);
+  font-size: 12px;
+  letter-spacing: 0.01em;
 }
 .mx-map div {
   position: absolute;
@@ -679,10 +725,18 @@
   justify-content: flex-end;
   gap: 6px;
 }
-.mx-map button,
+.mx-map button {
+  background: var(--mx-glass-bg);
+  color: var(--mx-glass-text);
+  border-color: var(--mx-glass-border);
+  border-radius: 8px;
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
+}
 .mx-map button:not(:disabled):hover {
-  background: #132c42;
-  border-color: #476078;
+  background: var(--mx-glass-hover);
+  border-color: var(--mx-glass-border);
 }
 .mx-time-disclosure {
   border-top: 1px solid var(--line);
@@ -1377,8 +1431,8 @@
   left: 0;
   border: 2px solid var(--pin);
   border-radius: 50%;
-  color: white;
-  background: #0b253c;
+  color: var(--mx-glass-text);
+  background: var(--mx-pin-bg);
   font-size: 12px;
   font-weight: 650;
   width: 32px;
@@ -1394,7 +1448,7 @@
   right: -8px;
   top: -6px;
   background: var(--pin);
-  color: #001830;
+  color: #111113;
   width: 16px;
   line-height: 16px;
   border-radius: 50%;
@@ -1402,9 +1456,9 @@
 }
 .mx-trail .mx-map .mx-pin:is(:hover, :focus-visible, [data-highlight="yes"]) {
   background: var(--pin);
-  color: #001830;
+  color: #111113;
   z-index: 1;
-  outline: 2px solid white;
+  outline: 2px solid var(--mx-glass-text);
   outline-offset: 2px;
 }
 .mx-trail .mx-map .mx-controls {
@@ -1436,7 +1490,7 @@
   margin: 0;
 }
 .mx-trail .mx-item[data-highlight="yes"] {
-  background: color-mix(in srgb, #358bff 14%, transparent);
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
 }
 .mx-trail .mx-item b {
   font-size: 13px;
@@ -1449,7 +1503,7 @@
   width: min(810px, 94vw);
   max-height: min(760px, 94dvh);
   padding: 0;
-  box-shadow: 0 24px 72px #00153045;
+  box-shadow: var(--mx-shadow-lg);
   overflow-wrap: anywhere;
 }
 .mx-case-top,
@@ -1652,8 +1706,8 @@
 .mx-spot {
   position: absolute;
   border-radius: 12px;
-  outline: 3px solid #6eb1ff;
-  box-shadow: 0 0 0 9999px rgba(4, 16, 32, 0.67);
+  outline: 2.5px solid var(--primary);
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.64);
   pointer-events: none;
 }
 .mx-coach {
@@ -1662,8 +1716,8 @@
   max-height: calc(100% - 40px);
   background: var(--bg-elevated);
   border: 1px solid var(--line);
-  border-radius: 18px;
-  box-shadow: 0 18px 58px #00193042;
+  border-radius: 16px;
+  box-shadow: 0 18px 54px rgba(0, 0, 0, 0.36);
   padding: 18px 22px 0;
   overflow: auto;
   overscroll-behavior: contain;
@@ -1985,31 +2039,44 @@
   margin-top: 4px;
 }
 .mx-viewbar {
-  padding: 10px 16px;
+  padding: 8px 14px;
   border-top: 1px solid var(--line);
 }
 .mx-viewbar [role="group"] {
   display: flex;
-  background: color-mix(in srgb, var(--text) 7%, transparent);
-  border-radius: 10px;
-  padding: 3px;
+  background: var(--overlay-weak);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
 }
 .memory-explorer .mx-viewbar button {
-  font-size: 13px;
-  padding: 6px 10px;
+  font-size: 12.5px;
+  padding: 4px 10px;
   border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+.memory-explorer .mx-viewbar button:not(:disabled):hover {
+  color: var(--text);
   background: transparent;
 }
 .memory-explorer .mx-viewbar button[aria-pressed="true"] {
   background: var(--bg-elevated);
-  border-color: var(--line);
-  box-shadow: 0 1px 3px #0001;
+  border-color: var(--border-light);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+}
+:root[data-theme="light"] .memory-explorer .mx-viewbar button[aria-pressed="true"] {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.10);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 .mx-flat {
   container-type: inline-size;
   background:
     radial-gradient(var(--line) 0.7px, transparent 1px) 0 0/16px 16px,
-    color-mix(in srgb, #358bff 4%, var(--bg-elevated));
+    color-mix(in srgb, var(--primary) 3%, var(--bg-elevated));
   border-block: 1px solid var(--line);
 }
 .mx-diagram {
@@ -2291,9 +2358,9 @@
   width: 14px;
   height: 14px;
   flex: none;
-  background: #0c2033;
-  border: 2px solid #7affdd;
-  box-shadow: 0 0 0 1px #0c2033;
+  background: var(--bg-deep);
+  border: 2px solid var(--mx-signal-recent);
+  box-shadow: 0 0 0 1px var(--border);
 }
 .mx-signal-key .mx-unknown-ring {
   border: 2px dashed currentColor;
@@ -2329,7 +2396,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 4px 12px;
   align-items: center;
-  background: color-mix(in srgb, #358bff 9%, transparent);
+  background: color-mix(in srgb, var(--primary) 9%, transparent);
   border-radius: 12px;
   padding: 14px;
 }
@@ -2404,19 +2471,19 @@
   border: 1px solid var(--pin);
   max-width: min(102px, 30%);
   padding: 3px 8px;
-  color: white;
-  background: #092338;
+  color: var(--mx-glass-text);
+  background: var(--mx-pin-bg);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 12px;
   line-height: 18px;
-  box-shadow: 0 2px 6px #0004;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
 }
 .mx-network .mx-map .mx-pin:focus-visible,
 .mx-network .mx-map .mx-pin:hover {
-  background: #214a68;
-  outline: 2px solid white;
+  background: var(--mx-pin-hover);
+  outline: 2px solid var(--mx-glass-text);
   outline-offset: 2px;
 }
 .mx-network .mx-map-key {
@@ -2917,7 +2984,7 @@
     padding-top: 6px;
   }
 }
-/* Desktop macOS split-pane: viewport-locked Explorer with independent list + inspector scrolling */
+/* Desktop macOS Sequoia edge-to-edge split-pane: flush hairlines, obsidian stage, independent scrolling */
 @media (min-width: 941px) {
   #app:has(> .memory-explorer) {
     height: 100dvh;
@@ -2929,52 +2996,80 @@
     flex-direction: column;
     height: 100%;
     overflow: hidden;
-    padding: 10px clamp(12px, 2vw, 24px) 12px;
+    padding: 0;
+    background: var(--bg-deep);
   }
   .memory-explorer > * {
     width: 100%;
+    max-width: none;
+    margin-inline: 0;
     flex-shrink: 0;
   }
   .mx-live-feed {
-    margin-bottom: 6px;
+    margin-bottom: 0;
+    border-radius: 0;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-surface);
   }
   .mx-live-bar {
-    padding: 6px 10px;
-    font-size: 12px;
+    padding: 5px 16px;
+    font-size: 11.5px;
+  }
+  .mx-workspace-head {
+    padding: 8px 16px 6px;
+    background: var(--bg-surface);
   }
   .mx-title h2 {
-    font-size: 16px;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
     margin: 0;
   }
   .mx-workspace-head button {
-    padding: 4px 7px;
+    padding: 3px 8px;
     font-size: 12px;
+  }
+  .mx-search {
+    margin-block: 0;
+    padding: 0 16px 9px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--line);
   }
   .mx-layout {
     flex: 1;
     min-height: 0;
     align-items: stretch;
+    grid-template-columns: minmax(0, 1fr) 9px var(--mx-details-width, clamp(320px, 31%, 430px));
   }
   .mx-layout > section {
     display: flex;
     flex-direction: column;
     min-height: 0;
-    gap: 8px;
+    gap: 0;
+    background: var(--bg-deep);
+  }
+  .mx-layout > section > .mx-panel,
+  .mx-layout aside {
+    border-radius: 0;
+    border: 0;
   }
   .mx-layout > section > .mx-panel:not(.mx-list) {
     flex: 0 0 auto;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-surface);
   }
   .mx-layout .mx-views .mx-map {
-    height: clamp(230px, 33dvh, 330px);
+    height: clamp(250px, 42dvh, 450px);
   }
   .mx-layout .mx-views.mx-views-expanded .mx-map {
-    height: clamp(380px, 56dvh, 560px);
+    height: clamp(380px, 60dvh, 620px);
   }
   .mx-time {
     padding: 0;
   }
   .mx-time-body {
-    padding: 8px 12px 12px;
+    padding: 8px 14px 12px;
     gap: 6px;
   }
   .mx-list {
@@ -2982,16 +3077,32 @@
     min-height: 170px;
     overflow-y: auto;
     margin-top: 0;
+    padding: 10px 14px;
+    background: var(--bg-deep);
   }
   .mx-layout aside {
     position: static;
     height: 100%;
     max-height: none;
     overflow-y: auto;
+    background: var(--bg-surface);
+    padding: 16px 18px;
   }
   .mx-column-divider {
     position: static;
     height: 100%;
+    border-radius: 0;
+    background: linear-gradient(to right, var(--bg-deep) 50%, var(--bg-surface) 50%);
+  }
+  .mx-column-divider::after {
+    width: 1px;
+    height: 100%;
+    border-radius: 0;
+    background: var(--line);
+  }
+  .mx-column-divider:is(:hover, :focus-visible, :active)::after {
+    width: 2px;
+    background: var(--primary);
   }
 }
 .mx-map-size-toggle {
@@ -3631,7 +3742,7 @@ dialog.mx-import {
   overflow: hidden;
   overflow-wrap: anywhere;
   border-radius: 18px;
-  box-shadow: 0 14px 50px #08142b30;
+  box-shadow: var(--mx-shadow-lg);
   font:
     14px/1.5 -apple-system,
     BlinkMacSystemFont,

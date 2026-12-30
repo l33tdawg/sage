@@ -43,14 +43,22 @@ function sampleSurface(obj) {
   );
 }
 
-// Draw the cortex into a separate buffer only when the camera changes.
+function isLightTheme() {
+  try {
+    return document.documentElement.getAttribute("data-theme") === "light";
+  } catch {
+    return false;
+  }
+}
+
+// Draw the cortex into a separate buffer only when the camera or theme changes.
 // Splat into neighboring pixels to avoid glitter while rotating subpixel dots.
 function cortex(points) {
   const layer = document.createElement("canvas");
   const ctx = layer.getContext("2d");
   let frame, previous;
-  return (w, h, c, b, u, v, s) => {
-    const key = [w, h, c, b, u, v, s].join(":");
+  return (w, h, c, b, u, v, s, lightTheme = false) => {
+    const key = [w, h, c, b, u, v, s, lightTheme ? 1 : 0].join(":");
     if (previous === key) return layer;
     previous = key;
     if (!frame || layer.width !== w || layer.height !== h) {
@@ -60,11 +68,15 @@ function cortex(points) {
     }
     const pixels = frame.data;
     pixels.fill(0);
-    function light(offset, intensity) {
-      pixels[offset] = 140;
-      pixels[offset + 1] = 212;
-      pixels[offset + 2] = 255;
-      pixels[offset + 3] += intensity;
+    const rCh = lightTheme ? 36 : 130;
+    const gCh = lightTheme ? 64 : 194;
+    const bCh = lightTheme ? 110 : 255;
+    const alphaScale = lightTheme ? 0.48 : 1;
+    function splat(offset, intensity) {
+      pixels[offset] = rCh;
+      pixels[offset + 1] = gCh;
+      pixels[offset + 2] = bCh;
+      pixels[offset + 3] += intensity * alphaScale;
     }
     for (let i = 0; i < points.length; i += 3) {
       const x = points[i],
@@ -79,10 +91,10 @@ function cortex(points) {
         at = 4 * ((py | 0) * w + (px | 0));
       const strength =
         (80 + (depth * u + y * v) * 0.53) * Math.min(2.6, s * 0.6);
-      light(at, strength * (1 - dx) * (1 - dy));
-      light(at + 4, strength * dx * (1 - dy));
-      light(at + 4 * w, strength * (1 - dx) * dy);
-      light(at + 4 * w + 4, strength * dx * dy);
+      splat(at, strength * (1 - dx) * (1 - dy));
+      splat(at + 4, strength * dx * (1 - dy));
+      splat(at + 4 * w, strength * (1 - dx) * dy);
+      splat(at + 4 * w + 4, strength * dx * dy);
     }
     ctx.putImageData(frame, 0, 0);
     return layer;
@@ -186,12 +198,13 @@ function mountAtlas(canvas, points, onSelect, onProject) {
       b = Math.sin(yaw),
       u = Math.cos(pitch),
       v = Math.sin(pitch);
+    const lightTheme = isLightTheme();
     ctx.setTransform(r, 0, 0, r, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    ctx.globalCompositeOperation = "screen";
+    ctx.globalCompositeOperation = lightTheme ? "source-over" : "screen";
     if (opacity > 0) {
       ctx.globalAlpha = opacity;
-      ctx.drawImage(surface(W, H, c, b, u, v, s * r), 0, 0, w, h);
+      ctx.drawImage(surface(W, H, c, b, u, v, s * r, lightTheme), 0, 0, w, h);
       ctx.globalAlpha = 1;
     }
     const progress = still ? 1 : clamp((now - layoutStart) / 420, 0, 1);
@@ -241,7 +254,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
           : clamp((now - birth) / 1050, 0, 1);
     if (dense) {
       ctx.globalCompositeOperation = "source-over";
-      ctx.strokeStyle = "#8ddcfa66";
+      ctx.strokeStyle = lightTheme ? "#0066cc55" : "#8ddcfa66";
       ctx.lineWidth = 1;
       ctx.beginPath();
     }
@@ -263,7 +276,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
             (link.channel
               ? dx * bend
               : Math.min(52, Math.hypot(dx, dy) * 0.24));
-        const color = link.color || "#8ddcfa";
+        const color = link.color || (lightTheme ? "#0066cc" : "#8ddcfa");
         if (!dense) {
           ctx.strokeStyle = color + "bb";
           ctx.lineWidth = link.width ?? 1.45;
@@ -291,7 +304,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
           ctx.lineTo(3, 0);
           ctx.lineTo(-4, 5);
           ctx.lineWidth = 4;
-          ctx.strokeStyle = "#071c32";
+          ctx.strokeStyle = lightTheme ? "#f5f5f7" : "#111113";
           ctx.stroke();
           ctx.lineWidth = 2;
           ctx.strokeStyle = color;
@@ -307,7 +320,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
             t * t * end[k];
           ctx.shadowColor = color;
           ctx.shadowBlur = 10;
-          ctx.fillStyle = "white";
+          ctx.fillStyle = lightTheme ? "#005cc5" : "#ffffff";
           ctx.beginPath();
           ctx.arc(coord("x"), coord("y"), 2.8, 0, 2 * Math.PI);
           ctx.fill();
@@ -322,6 +335,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     function drawNode(n) {
       const active = n === focus,
         near = neighbors.has(n.id);
+      const nodeColor = lightTheme && n.color === "#50ceff" ? "#0066cc" : n.color;
       const radius =
         n.radius ??
         (active ? 6 : near ? (dense ? 3 : 4.5) : nodes.length > 50 ? 2.4 : 3.8);
@@ -335,24 +349,31 @@ function mountAtlas(canvas, points, onSelect, onProject) {
           n.y,
           active ? 45 : 25,
         );
-        g.addColorStop(0, n.color + "a0");
-        g.addColorStop(1, n.color + "00");
+        g.addColorStop(0, nodeColor + "a0");
+        g.addColorStop(1, nodeColor + "00");
         ctx.fillStyle = g;
         ctx.fillRect(n.x - 46, n.y - 46, 92, 92);
       }
       ctx.globalAlpha *= active || near ? 1 : 0.8;
-      ctx.fillStyle = n.color;
+      ctx.fillStyle = nodeColor;
       ctx.beginPath();
       ctx.arc(n.x, n.y, radius, 0, 2 * Math.PI);
       ctx.fill();
       ctx.globalAlpha = 1;
       if (active) {
-        ctx.strokeStyle = "white";
+        ctx.strokeStyle = lightTheme ? "#1d1d1f" : "#f5f5f7";
         ctx.lineWidth = 1.3;
         ctx.stroke();
       }
       if (n.marker) {
-        ctx.strokeStyle = n.marker === "recent" ? "#7affdd" : "#d0dbed";
+        ctx.strokeStyle =
+          n.marker === "recent"
+            ? lightTheme
+              ? "#00875a"
+              : "#7affdd"
+            : lightTheme
+              ? "#63636e"
+              : "#d0dbed";
         ctx.lineWidth = 1.5;
         if (n.marker === "unknown") ctx.setLineDash([2, 3]);
         ctx.beginPath();
@@ -363,7 +384,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
       if (arrivals?.ids.has(n.id)) {
         if (ripple < 1) {
           ctx.globalAlpha = (1 - ripple) ** 2;
-          ctx.strokeStyle = "#ffbe57";
+          ctx.strokeStyle = lightTheme ? "#b86b00" : "#ffbe57";
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.arc(
@@ -379,7 +400,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
         const x = n.x + radius + 3,
           y = n.y - radius - 3;
         ctx.fillStyle = "#ffbe57";
-        ctx.strokeStyle = "#172237";
+        ctx.strokeStyle = lightTheme ? "#1d1d1f" : "#111113";
         ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.moveTo(x, y - 4);
@@ -391,7 +412,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
         ctx.stroke();
       }
       if (active) {
-        ctx.strokeStyle = "white";
+        ctx.strokeStyle = lightTheme ? "#1d1d1f" : "#f5f5f7";
         ctx.lineWidth = 1.3;
         ctx.beginPath();
         ctx.arc(n.x, n.y, 13 + 4 * Math.sin(phase * Math.PI), 0, 2 * Math.PI);
@@ -413,14 +434,14 @@ function mountAtlas(canvas, points, onSelect, onProject) {
       const rPulse = 6 + maxR * (1 - (1 - pulseT) ** 3);
       const tone =
         livePulse.kind === "recall" || livePulse.kind === "search" || livePulse.kind === "hybrid"
-          ? "#39d0ff"
+          ? (lightTheme ? "#0066cc" : "#39d0ff")
           : livePulse.kind === "pipeline_send" || livePulse.kind === "pipeline_complete" || livePulse.kind === "connectome" || livePulse.kind === "agent"
-            ? "#c08bff"
+            ? (lightTheme ? "#7c3aed" : "#c08bff")
             : livePulse.kind === "block" || livePulse.kind === "consensus"
-              ? "#6cc0ff"
-              : "#5ee2a0";
+              ? (lightTheme ? "#0369a1" : "#6cc0ff")
+              : (lightTheme ? "#00875a" : "#5ee2a0");
       ctx.save();
-      ctx.globalCompositeOperation = "screen";
+      ctx.globalCompositeOperation = lightTheme ? "source-over" : "screen";
       ctx.globalAlpha = (1 - pulseT) ** 2 * (target ? 0.85 : 0.38);
       ctx.strokeStyle = tone;
       ctx.lineWidth = target ? 2 : 1.5;
@@ -553,6 +574,17 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     syncVisibility();
   });
   visibility.observe(canvas);
+  const themeObserver =
+    typeof MutationObserver === "function"
+      ? new MutationObserver(() => {
+          if (paused) paint(performance.now());
+          else schedule();
+        })
+      : null;
+  themeObserver?.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  });
   return {
     camera,
     configure(options) {
@@ -641,6 +673,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
       cancelAnimationFrame(raf);
       observer.disconnect();
       visibility.disconnect();
+      themeObserver?.disconnect();
       abort.abort();
     },
   };
