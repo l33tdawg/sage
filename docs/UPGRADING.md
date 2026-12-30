@@ -19,37 +19,23 @@ differently.
 
 ## Moving from v11 to v12 on Mac
 
-The first upgrade from the tray app to the native window uses a **signed DMG**.
-The v11 update banner cannot switch app layouts. Use the
-[stable v11 release](https://github.com/l33tdawg/sage/releases/tag/v11.26.8)
-on your everyday Mac. **Beta 5 is in local testing.** Wait for a signed,
-approved disk image before following the steps below on a test Mac.
+The first upgrade from the v11 tray app to the v12 native desktop app uses a **signed DMG**.
+The v11 update banner intentionally directs cross-major Mac upgrades to the signed DMG rather than performing an in-place tray swap. Current stable v11 is [v11.26.10](https://github.com/l33tdawg/sage/releases/tag/v11.26.10); `v12.0.0-rc.10` is the pre-GA candidate targeting Friday, January 1, 2027.
 
-**Already using a v12 beta?** Install each approved beta manually from its
-own signed DMG. Settings checks the stable channel only. Older betas can
-say “You're up to date” even when another beta is available.
-Keep the matching old app and follow the same backup steps before replacing it.
-See [Mac beta installation and rollback](mac-beta.md).
+Once running v12, routine v12 updates inside the app verify the replaced bundle cryptographically (Apple Developer ID Team ID + signing IDs + `Info.plist` version match) and automatically hand off `sage-shell` to the new release when you click **Restart to finish update**.
 
 1. Check the [Mac requirements](design/macos-production-bundle.md#decision).
-   The beta requires an Apple Silicon Mac running macOS 26 or later on
-   hardware eligible for macOS 28. Otherwise, stay on v11.
-2. Fully quit the installed app and stop its node. Keep a
+   Native v12 requires an Apple Silicon Mac running macOS 26 or later. Intel Macs and older macOS versions stay safely on v11.
+2. Fully quit the installed app from the menu bar and stop its node. Keep a
    [full backup of the stopped node](#step-2--stop-the-node-and-take-a-real-backup)
    and a separate [local Secrets backup](reference/secrets.md#storage-and-recovery)
    if you use Secrets.
-3. [Verify the checksum](mac-beta.md#before-replacing-sage) before opening
-   `SAGE-v12.0.0-rc.10-macOS-arm64.dmg`. Drag **SAGE** to
+3. Verify the checksum before opening `SAGE-v12.0.0-rc.10-macOS-arm64.dmg`. Drag **SAGE** to
    **Applications** and replace the old app. If macOS refuses to verify the
    app, stop and check the download against the release.
-4. Open **SAGE** from **Applications**. Check your existing agents, memories,
-   and sharing settings. If you see an unexpected first-run screen, stop and
-   check which SAGE home you opened before creating anything.
+4. Open **SAGE** from **Applications**. Your existing `~/.sage/` home and `app-v30` chain open in place with zero re-indexing. If you see an unexpected first-run screen, stop and check which SAGE home you opened before creating anything.
 
-The app uses the existing SAGE home. If an MCP client points directly to
-`/Applications/SAGE.app/Contents/MacOS/sage-gui`, update that path to
-`/Applications/SAGE.app/Contents/Resources/binaries/sage-gui` and restart the
-client. Keep the existing client arguments and agent identity.
+**Automatic MCP & symlink self-healing:** Inside v12 `SAGE.app`, the daemon lives at `/Applications/SAGE.app/Contents/Resources/binaries/sage-gui` (there is no `Contents/MacOS/sage-gui` binary). On first v12 boot, SAGE automatically repairs stale v11 paths in writable CLI symlinks (`~/.sage/bin/sage-gui`, `/usr/local/bin/sage-gui`, `/opt/homebrew/bin/sage-gui`) and known AI client configs/hooks (`~/.claude.json`, `~/.codex/config.toml`, `~/.gemini`, `~/.mcp.json`, Claude Desktop, Cursor, Windsurf, and registered project `.mcp.json`/`.cursor`/`.codex`/`.claude/hooks/sage-*.sh`). Only custom/unregistered client configs or root-owned symlinks need manual path updates; keep your existing arguments and agent identity, then restart the client.
 
 ## TL;DR for a personal (single-node) install
 
@@ -302,7 +288,9 @@ Use this to work out how far your chain has to climb.
 | v11.26.6 | Maintenance release: go dependencies move to x/crypto 0.61.0, x/text 0.45.0 (IDNA CheckJoiners infinite-loop fix), and x/tools 0.54.0; CodeQL Action moves to 4.39.7 for GHSA-r4rr-x8p7-qv2x while the audited CLI bundle remains pinned at 2.26.1; Playwright moves to 1.66.0. App-v30, consensus behavior, storage and configuration are unchanged; no migration. |
 | v11.26.7 | Ollama backpressure: each client allows four simultaneous embedding operations by default. REST writes and dashboard tasks wait up to five seconds for an optional Ollama vector. Semantic search can miss a committed memory until repair runs. If automatic repair is disabled, queued vectors remain pending. Use the final Ollama URL: redirects to another origin are refused. See [embedding settings](reference/environment-variables.md#embeddings). No model change, chain reset or migration; app-v30 is unchanged. |
 | v11.26.8 | Maintenance release: root and `natter` modules move to `go-libp2p` 0.54.0; the root module also moves to `klauspost/compress` 1.21.0 and `x/crypto` 0.62.0, with `quic-go` 0.66.0 and `webtransport-go` 0.14.0 pulled transitively. CI moves `golangci-lint-action` to 10.0.0, refreshes the pinned `rust-cache` action, and moves Playwright to 1.66.1. The open-access edition of *Between Sessions* is published in `book/`. App-v30, SAGE protocol, consensus behavior, storage and configuration are unchanged; no migration. |
-| v12.0.0-rc.10 | Native macOS app: use the [signed DMG for the first upgrade](#moving-from-v11-to-v12-on-mac). App-v30 remains the automatic ceiling. No chain reset. |
+| v11.26.9 | Security hardening patch: strict `script-src` CSP, loopback-only unencrypted health disclosure, plaintext stripped from SSE, operator gate on `/v1/mcp-config`, updater downgrade/URL bounds, hardened `ollamad`/`rerankd` archive extraction, and safe legacy-identity memory handover. App-v30 unchanged; no migration. |
+| v11.26.10 | Encrypted GUI startup P0 deadlock fix (guards FTS backfill on vault state, launches background SQLite maintenance after HTTP start) and clean v11 → v12 cross-major macOS update guidance (directs Apple Silicon macOS 26+ users to the signed v12 DMG and keeps Intel/older macOS safely on v11). App-v30 unchanged; no migration. |
+| v12.0.0-rc.10 | Native macOS app: use the [signed DMG for the first upgrade](#moving-from-v11-to-v12-on-mac). Automatic v11 MCP/symlink self-healing on boot and cryptographic `sage-shell` auto-handoff on v12 updates. App-v30 remains the automatic ceiling. No chain reset. |
 
 ### v11.18.3 — the signer fence, and what it does *not* cover
 

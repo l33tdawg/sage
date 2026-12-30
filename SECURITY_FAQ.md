@@ -106,10 +106,10 @@ The `make byzantine` target and GitHub Actions CI job spin up a 4-validator Dock
 
 ## Operating Boundaries
 
-The following boundaries describe the current v11 codebase:
+The following boundaries describe the current v12 codebase:
 
-**SAGE Personal (sage-gui v12.0.0):**
-- Designed for one operator. The management dashboard/API remains a local surface; anyone with access to the operator session or machine should be treated as trusted.
+**SAGE Personal (SAGE native macOS app / sage-gui v12.0.0):**
+- Designed for one operator. On macOS 26+ (Apple Silicon), the native Tauri 2 desktop shell treats even its own WebView as untrusted (deny-by-default capabilities, strict CSP, loopback-only origin lock, private single-instance IPC). The management dashboard/API remains a local surface; anyone with access to the operator session or machine should be treated as trusted.
 - Federation is an explicit network-facing feature, off by default. When enabled it uses a separate pinned-mTLS listener, active on-chain treaty checks, chain-qualified signed requests, and replay protection. That authenticated protocol now runs over libp2p NAT traversal and Circuit Relay v2; the relay sees encrypted traffic and connection metadata, not plaintext memories or federation keys.
 - SQLite database supports optional AES-256-GCM encryption at rest (Synaptic Ledger). Enable from CEREBRUM Settings → Security.
 

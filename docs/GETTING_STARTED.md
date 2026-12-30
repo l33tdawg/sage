@@ -16,19 +16,13 @@ And because SAGE uses real consensus infrastructure (not just a JSON file), your
 
 ### Mac desktop
 
-Use [stable v11](https://github.com/l33tdawg/sage/releases/latest) on your everyday Mac.
-Beta 5 is in local testing. Wait for an approved signed build before
-trying v12 on an Apple Silicon test Mac running macOS 26 or later
-on hardware eligible for macOS 28.
+On Apple Silicon Macs running **macOS 26 or later**, download the signed, notarized `SAGE-macOS-arm64.dmg` from [GitHub Releases](https://github.com/l33tdawg/sage/releases/latest), drag **SAGE** into **Applications**, and open it. SAGE opens CEREBRUM directly in a native macOS window (overlay titlebar, living 3D Brain, `Cmd+K` Spotlight, and live daemon CPU/RAM telemetry).
 
-**Already using SAGE?** The beta replaces SAGE.app and reuses your data.
-[Stop the node, back it up and check the upgrade steps](UPGRADING.md#moving-from-v11-to-v12-on-mac)
-before installing anything. If you expected your existing node but see
-first-run setup, stop and check the data folder.
+Intel Macs and older macOS releases stay on [stable v11](https://github.com/l33tdawg/sage/releases/tag/v11.26.10).
 
-**New test profile:** Follow the [Mac beta verification and installation steps](mac-beta.md#before-replacing-sage)
-with the approved signed DMG. Open SAGE from Applications and choose
-**Start my own SAGE** to create a new personal node with sample data.
+**Already using SAGE v11?** v12 replaces `SAGE.app` and opens your existing `~/.sage/` home in place on `app-v30` with zero chain reset, automatically repairing known MCP client configs and CLI symlinks on first boot. [Back up your stopped node and review the upgrade steps](UPGRADING.md#moving-from-v11-to-v12-on-mac) before replacing the app.
+
+**New install:** Open **SAGE** from **Applications** and choose **Start my own SAGE** to create a personal node, optionally enable AES-256-GCM vault encryption, and connect Claude Code, Codex, Cursor, or ChatGPT.
 
 ### From Source (Go 1.26.12+)
 

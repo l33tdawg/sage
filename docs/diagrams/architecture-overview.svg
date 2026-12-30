@@ -18,7 +18,7 @@
   <rect width="1440" height="1100" rx="20" fill="#f8fafc"/>
   <text x="48" y="64" class="label" fill="#4f46e5">SAGE / ARCHITECTURE</text>
   <text x="48" y="111" class="title">Memory and work, with different guarantees.</text>
-  <text x="48" y="147" class="subtitle">v11.19.13 behavior · app-v27 ceiling · personal node or governed multi-validator chain</text>
+  <text x="48" y="147" class="subtitle">v12.0.0 behavior · app-v30 ceiling · native desktop or governed multi-validator chain</text>
 
   <rect x="48" y="180" width="884" height="114" rx="14" fill="#eef2ff" stroke="#a5b4fc"/>
   <text x="72" y="217" class="heading">AI agents &amp; integrations</text>

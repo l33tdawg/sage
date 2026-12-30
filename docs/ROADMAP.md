@@ -1,9 +1,9 @@
 # SAGE Roadmap
 
-**Status (December 27, 2026):** **v11.26.8 is the current release.**
-**v12.0.0-rc.10 is the current release candidate.** January 1, 2027 is the
-next release decision. The [macOS release checks](#v12---product-roadmap-capstone)
-are still open.
+**Status (December 30, 2026):** **v11.26.10 is the current stable release.**
+**v12.0.0-rc.10 is the current release candidate** targeting Friday, January 1, 2027 GA.
+The [macOS qualification, promotion, and 3-host rollout checks](#v12---product-roadmap-capstone)
+gate final `v12.0.0` publication.
 App-v30 is the automatic upgrade ceiling after native arm64, native amd64, mixed-architecture,
 real-process fault, replay, restart, and exact-state state-sync evidence
 passed. App-v31 remains compiled, explicit, and dormant. The Native Shell
@@ -171,15 +171,18 @@ explicit, reviewed operator ceremony rather than a silent mutation.
 
 ## v12.0.0-rc.10 release
 
-Beta 5 builds on v11.26.8 and adds the native Mac window for
-[CEREBRUM Explorer](../desktop/cerebrum-v12/README.md). It keeps later
-acknowledgments out of earlier audit views and checks that reopening SAGE
-returns to the original window. First-launch Help and restore from the Dock
-still need to meet the [performance requirements](native-shell-quality-gates.md).
+Pre-GA release candidate building on v11.26.10 with the native signed/notarized
+macOS Sequoia desktop app (Tauri 2, overlay titlebar, living 3D Brain with
+instant mode caching and live SSE pulses, `Cmd+K` Spotlight, live titlebar
+daemon CPU/RAM telemetry, 2-pane [Memory Explorer](../desktop/cerebrum-v12/README.md),
+Search, Agents, Settings, and centered 3D Federation Globe). Includes automatic
+v11 → v12 MCP/symlink self-healing, cryptographic `sage-shell` update handoff
+for v12.x releases, and hardened `rerankd` sidecar reaping across `syscall.Exec`
+restarts.
 
-Stay on v11 for everyday use. See the [Mac beta guide](mac-beta.md) for
-backup and rollback and the [bundle contract](design/macos-production-bundle.md)
-for the checks required before distribution.
+See [UPGRADING.md](UPGRADING.md#moving-from-v11-to-v12-on-mac) for backup and
+rollback steps and the [bundle contract](design/macos-production-bundle.md) for
+the promotion and rollout gates required before GA publication.
 
 ## v11.26.8 release
 

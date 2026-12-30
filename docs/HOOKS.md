@@ -56,7 +56,7 @@ The simplest path is to let the binary do it. From your project root:
 sage-gui mcp install
 ```
 
-This writes `.mcp.json`, the `.claude/hooks/*.sh` scripts, and the `.claude/settings.json` hooks block — resolving the `sage-gui` binary to an absolute path inside each script and creating the `~/.sage/memory_mode` flag (defaults to `full`). Codex CLI users get the equivalent via `sage-gui codex install`.
+This writes `.mcp.json`, the `.claude/hooks/*.sh` scripts, and the `.claude/settings.json` hooks block — resolving the `sage-gui` binary to an absolute path inside each script (on macOS v12, `/Applications/SAGE.app/Contents/Resources/binaries/sage-gui`) and creating the `~/.sage/memory_mode` flag (defaults to `full`). Codex CLI users get the equivalent via `sage-gui codex install`. When upgrading from v11 to v12 on macOS, SAGE automatically rewrites stale `Contents/MacOS/sage-gui` hook paths in registered projects on first boot.
 
 To wire it up by hand instead, copy `.claude/hooks/*.sh` and `.claude/settings.json` from this repo into your project's `.claude/` directory, point `SAGE_GUI_BIN` (or the default at the top of each script) at your `sage-gui` binary, and `chmod +x .claude/hooks/*.sh`. If your project already has a `.claude/settings.json`, merge the `hooks` block instead of replacing the file — it's keyed by event name, each event taking an array of matcher entries.
 
