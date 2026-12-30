@@ -760,7 +760,7 @@ Stop waits for the child to exit. For an adopted server it checks the saved
 PID against the process name before signaling, then waits for that process
 to disappear. If the five-second grace period expires, the manager remembers
 the retiring process. Start cannot adopt it while it drains
-(`stopLocked`, `internal/rerankd/rerankd.go:430`). On Unix the process name check is in
+(`stopLocked`, `internal/rerankd/rerankd.go:427`). On Unix the process name check is in
 `pidIsLlamaServer` (`internal/rerankd/rerankd_unix.go:33`).
 
 ### Secret hygiene

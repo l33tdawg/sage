@@ -6030,14 +6030,14 @@ function MemoryMode() {
                 <button class="btn ${mode === m.id ? 'btn-primary' : ''}"
                         onClick=${() => handleChange(m.id)}
                         disabled=${saving}
-                        style="flex:1;min-width:180px;padding:12px 14px;text-align:left;border:1px solid ${mode === m.id ? 'var(--accent)' : 'var(--border)'};border-radius:8px;background:${mode === m.id ? 'var(--accent-bg, rgba(99,102,241,0.1))' : 'var(--bg-elevated)'};cursor:pointer">
+                        style="flex:1;min-width:180px;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;white-space:normal;padding:12px 14px;text-align:left;border:1px solid ${mode === m.id ? 'var(--primary)' : 'var(--border)'};border-radius:10px;background:${mode === m.id ? 'var(--primary)' : 'var(--bg-elevated)'};color:${mode === m.id ? 'var(--on-primary, #fff)' : 'var(--text)'};cursor:pointer">
                     <div style="font-weight:600;margin-bottom:4px">
                         ${mode === m.id ? '● ' : '○ '}${m.label}
                     </div>
-                    <div style="font-size:11px;color:var(--text-dim);font-weight:normal;margin-bottom:6px">
+                    <div style="font-size:11.5px;color:${mode === m.id ? 'rgba(255,255,255,0.9)' : 'var(--text-dim)'};font-weight:normal;margin-bottom:6px;line-height:1.45">
                         ${m.desc}
                     </div>
-                    <div style="font-size:10px;color:var(--text-muted);font-weight:normal;font-style:italic">
+                    <div style="font-size:10.5px;color:${mode === m.id ? 'rgba(255,255,255,0.78)' : 'var(--text-muted)'};font-weight:normal;font-style:italic;line-height:1.4">
                         ${m.who}
                     </div>
                 </button>

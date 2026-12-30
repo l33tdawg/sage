@@ -401,10 +401,7 @@ func (m *Manager) Stop() error {
 	// daemon boot); fail fast with ErrBusy rather than blocking behind a long
 	// model load. If mu is only held briefly by the child reaper clearing
 	// exited state, wait for it to finish instead of returning a spurious ErrBusy.
-	for {
-		if m.mu.TryLock() {
-			break
-		}
+	for !m.mu.TryLock() {
 		if m.busy.Load() {
 			return ErrBusy
 		}

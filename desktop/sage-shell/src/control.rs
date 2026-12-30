@@ -251,8 +251,7 @@ fn compatible_release_for_bundle(value: &str, shell: &str, require_exact_release
         return major == Some(12) && value == shell;
     }
     // Keep v11 bridge compatibility, and require exact version pairs for v12.x.
-    (major == Some(11) && matches!(minor, Some(10..=26)))
-        || (major == Some(12) && value == shell)
+    (major == Some(11) && matches!(minor, Some(10..=26))) || (major == Some(12) && value == shell)
 }
 
 fn valid_semver_number(value: &str) -> bool {
