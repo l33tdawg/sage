@@ -44,7 +44,7 @@ func TestSampleProcessStatsReportsPositiveMemoryAndGoroutines(t *testing.T) {
 
 func TestHandleHealthGatesProcessStatsBehindReadAuthority(t *testing.T) {
 	h, _ := newTestHandler(t)
-	h.Version = "12.0.0-rc.10"
+	h.Version = "12.0.0"
 
 	// Encrypted node with no authenticated operator session: omit process stats.
 	h.Encrypted.Store(true)
