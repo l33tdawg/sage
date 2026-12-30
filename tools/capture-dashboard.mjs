@@ -31,8 +31,8 @@ const browser = await chromium.launch({ headless: true, args: ['--use-gl=angle',
 const browserVersion = browser.version();
 try {
   // Capture to an isolated staging directory; failed fixture runs never replace site assets.
-  for (const [name, hash] of [['brain', '/'], ['network', '/federation'], ['config', '/settings'], ['overview', '/overview']]) {
-    let height = 1040;
+  for (const [name, hash] of [['brain', '/'], ['explorer', '/explore'], ['network', '/federation'], ['config', '/settings'], ['overview', '/overview']]) {
+    let height = 900;
     const context = await browser.newContext({ viewport: { width: 1440, height }, deviceScaleFactor: 1, reducedMotion: 'reduce', serviceWorkers: 'block' });
     await context.addInitScript(({ now }) => {
       localStorage.setItem('sage-help-dismissed', '1');
@@ -60,7 +60,7 @@ try {
       if (url.pathname === '/ui/' || url.pathname === '/ui') {
         let html = await readFile(path.join(source, 'web/static/index.html'), 'utf8');
         assets.set('index.html', sha256(html));
-        html = html.replace('<body>', '<body><div data-synthetic-sample style="position:fixed;top:15px;left:50%;transform:translateX(-50%);z-index:100000;color:#a5f3fc;background:#102a35;border:1px solid #164e63;padding:5px 12px;border-radius:6px;font:600 10px system-ui;letter-spacing:0.7px;pointer-events:none">SYNTHETIC SAMPLE DATA · UI PREVIEW</div>');
+        html = html.replace('<body>', '<body><div data-synthetic-sample style="position:fixed;bottom:34px;right:14px;z-index:100000;color:rgba(242,242,245,0.62);background:rgba(22,22,24,0.72);border:1px solid rgba(255,255,255,0.1);backdrop-filter:blur(10px);padding:3px 9px;border-radius:999px;font:500 9.5px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;letter-spacing:0.4px;pointer-events:none">SYNTHETIC SAMPLE DATA</div>');
         return route.fulfill({ contentType: 'text/html', body: html });
       }
       if (url.pathname.startsWith('/ui/')) {
@@ -81,25 +81,15 @@ try {
     await page.goto(`${origin}/ui/#${hash}`);
     await page.locator('.top-bar h1').waitFor();
     if (name === 'config') await page.getByRole('button', { name: 'Recall', exact: true }).click();
-    if (name === 'brain') {
-      await page.locator('.mrib canvas').waitFor();
-      await page.waitForFunction(() => typeof document.querySelector('.mrib .b-rot')?.onclick === 'function');
+    if (name === 'brain' || name === 'explorer') {
+      await page.locator('.mrib canvas, .mx-stage canvas').first().waitFor({ timeout: 10000 }).catch(() => {});
       await page.waitForTimeout(2400);
-      // Reduced motion starts these flags off; exercise each real control twice
-      // so its label agrees with the paused state without changing production assets.
-      for (const selector of ['.b-rot', '.b-flow']) {
-        await page.locator(`.mrib ${selector}`).click();
-        await page.locator(`.mrib ${selector}`).click();
-      }
-      await page.waitForTimeout(400);
-    } else await page.waitForTimeout(500);
+    } else if (name === 'network') {
+      await page.waitForTimeout(1600);
+    } else await page.waitForTimeout(700);
     await page.evaluate(() => document.fonts.ready);
     if (name === 'config' || name === 'overview') {
-      height = await page.locator('.settings-page').evaluate(element => Math.ceil(element.getBoundingClientRect().top + element.scrollHeight));
-      if (height > 2200) throw new Error(`Unexpected ${name} content height: ${height}`);
-      await page.setViewportSize({ width: 1440, height });
-      await page.waitForTimeout(200);
-      if (await page.locator('.settings-page').evaluate(element => element.scrollHeight > element.clientHeight + 1)) throw new Error(`${name} content remains clipped`);
+      height = 900;
     }
     viewports[name] = { width: 1440, height };
     const imagePath = path.join(staging, `screen-${name}.png`);

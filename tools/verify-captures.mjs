@@ -44,8 +44,8 @@ for (const [file, field] of [['tools/dashboard-sample.mjs', 'fixture_sha256'], [
   assert.equal(sha256(await read(file)), metadata[field], `${file} differs from capture provenance`);
 }
 
-const expectedFiles = ['screen-brain.png', 'screen-network.png', 'screen-config.png', 'screen-overview.png'];
-assert.ok(Array.isArray(metadata.images), 'Record all four captured images');
+const expectedFiles = ['screen-brain.png', 'screen-explorer.png', 'screen-network.png', 'screen-config.png', 'screen-overview.png'];
+assert.ok(Array.isArray(metadata.images), 'Record all five captured images');
 assert.deepEqual(metadata.images.map(image => image.file).sort(), [...expectedFiles].sort(), 'Capture filenames must match exactly, without duplicates');
 for (const image of metadata.images) {
   assert.ok(positiveInteger(image.width) && positiveInteger(image.height), `Invalid dimensions: ${image.file}`);
@@ -61,4 +61,4 @@ for (const image of metadata.images) {
   const name = image.file.slice('screen-'.length, -'.png'.length);
   assert.deepEqual(metadata.viewports?.[name], { width: image.width, height: image.height }, `Viewport differs from PNG: ${image.file}`);
 }
-console.log(`Verified four synthetic PNGs, capture/fixture hashes and clean-source provenance (${metadata.source_commit}).`);
+console.log(`Verified five synthetic PNGs, capture/fixture hashes and clean-source provenance (${metadata.source_commit}).`);
