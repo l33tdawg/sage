@@ -56,7 +56,7 @@ and [Security FAQ](SECURITY_FAQ.md).
 
 ## Quick Start
 
-**v12.0.0-rc.10 is the pre-GA release candidate** targeting Friday, January 1, 2027. The current stable release is [v11.26.10](https://github.com/l33tdawg/sage/releases/tag/v11.26.10).
+**v12.0.0 is the current release.**
 v12 wraps the local daemon in a signed, notarized native macOS desktop app (Apple Silicon, macOS 26+) and opens your existing `~/.sage/` home in place on `app-v30` with zero chain reset. Back up your stopped node before upgrading. See [docs/UPGRADING.md](docs/UPGRADING.md#moving-from-v11-to-v12-on-mac) and the [connection guide](https://l33tdawg.github.io/sage/connect.html).
 
 **Desktop:** [Download the latest release](https://github.com/l33tdawg/sage/releases/latest),
@@ -103,8 +103,7 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-For the current published container, use `ghcr.io/l33tdawg/sage:11.26.10`.
-Once v12.0.0 publishes (or for a locally built image), pin a specific version with `ghcr.io/l33tdawg/sage:12.0.0-rc.10`.
+For reproducible deployments, pin a specific version with `ghcr.io/l33tdawg/sage:12.0.0`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -324,9 +323,9 @@ uses re-enrollment; historical memory authorship is preserved.
 
 <a id="release-history"></a>
 <details>
-<summary>Release notes and the v12 candidate</summary>
+<summary>Release notes and history</summary>
 
-## What's New in v12.0.0-rc.10 (candidate)
+## What's New in v12.0.0
 
 SAGE v12 brings CEREBRUM into a **signed, notarized native macOS desktop app**
 (Apple Silicon, macOS 26+) built on Tauri 2 (~128 MiB RSS) over the same
@@ -338,7 +337,7 @@ automatic upgrade ceiling):
 - **In-place v11 → v12 upgrade & MCP self-healing:** First v12 boot automatically rewrites stale v11 `Contents/MacOS/sage-gui` paths across `~/.claude.json`, `~/.codex/config.toml`, `~/.gemini`, `~/.mcp.json`, Claude hooks, Cursor/Windsurf configs, and writable CLI symlinks; `sage-shell` cryptographically verifies replaced bundles and hands off automatically during v12 updates.
 - **Security & reliability hardening:** Untrusted-WebView Tauri boundary with deny-by-default capabilities, private single-instance IPC (dropping `zbus`), hardened `rerankd` sidecar reaping across `syscall.Exec` restarts, and the encrypted-vault FTS5 startup deadlock fix.
 
-Browser CEREBRUM remains available on every platform. Source tree: SDK 12.0.0-rc.10.
+Browser CEREBRUM remains available on every platform. Container: `ghcr.io/l33tdawg/sage:12.0.0`. SDK 12.0.0.
 
 ## What's New in v11.26.8
 

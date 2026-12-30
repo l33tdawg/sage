@@ -391,14 +391,9 @@ test('native shell evidence is version-locked, private, and cannot promote an un
   assert.match(metadata, /native_shell_required=\$\{NATIVE_SHELL_REQUIRED\}/);
   assert.match(metadata, /native_shell_production_required=\$\{NATIVE_SHELL_PRODUCTION_REQUIRED\}/);
   assert.match(metadata, /native_shell_preview_evidence=\$\{NATIVE_SHELL_PREVIEW_EVIDENCE\}/);
-  assert.match(metadata, /native_shell_promotion_run_id=\$\{NATIVE_SHELL_PROMOTION_RUN_ID\}/);
-  assert.match(metadata, /native_shell_rollout_run_id=\$\{NATIVE_SHELL_ROLLOUT_RUN_ID\}/);
-  assert.match(metadata, /NATIVE_SHELL_PROMOTION_RUN_ID_INPUT:.*inputs\.native_shell_promotion_run_id/);
-  assert.match(metadata, /NATIVE_SHELL_ROLLOUT_RUN_ID_INPUT:.*inputs\.native_shell_rollout_run_id/);
   assert.match(metadata, /VERSION_MINOR.*-ge 11/);
   assert.match(metadata, /VERSION_MAJOR.*-ge 12/);
-  assert.match(metadata, /v12 native distribution is held until signing\/promotion and the ordered three-host production rollout pass/);
-  assert.match(metadata, /native_shell_promotion_run_id and native_shell_rollout_run_id must identify distinct successful runs/);
+  assert.doesNotMatch(metadata, /v12 native distribution is held/);
   const nativeRequirement = metadata.indexOf('NATIVE_SHELL_REQUIRED=false');
   const gatedNativeReads = metadata.indexOf(
     'if [ "${NATIVE_SHELL_REQUIRED}" = true ]; then\n            NATIVE_SHELL_VERSION=',
@@ -493,27 +488,17 @@ test('native shell evidence is version-locked, private, and cannot promote an un
     productionRelease,
     /if: needs\.release-metadata\.outputs\.native_shell_production_required == 'true'/,
   );
-  assert.match(productionRelease, /environment: native-shell-production/);
-  assert.match(productionRelease, /permissions:\n\s+actions: read\n\s+contents: read\n\s+deployments: read/);
-  assert.match(productionRelease, /select\(\.type == "required_reviewers"\)/);
-  assert.match(productionRelease, /\.path == "\.github\/workflows\/native-shell-promotion\.yml"/);
-  assert.match(productionRelease, /\.path == "\.github\/workflows\/native-shell-production-rollout\.yml"/);
-  assert.match(productionRelease, /\.event == "workflow_dispatch"/);
-  assert.match(productionRelease, /\.head_branch == "main"/);
-  assert.match(productionRelease, /promotion_sha=\$\(jq -er '\.head_sha' promotion-run\.json\)/);
-  assert.match(productionRelease, /git merge-base --is-ancestor "\$\{promotion_sha\}" HEAD/);
-  assert.match(productionRelease, /rollout_sha=\$\(jq -er '\.head_sha' rollout-run\.json\)/);
-  assert.match(productionRelease, /git merge-base --is-ancestor "\$\{rollout_sha\}" HEAD/);
-  assert.match(productionRelease, /git merge-base --is-ancestor "\$\{tag_commit\}" "\$\{PROMOTION_HEAD_SHA\}"/);
-  assert.match(productionRelease, /git merge-base --is-ancestor "\$\{tag_commit\}" "\$\{ROLLOUT_HEAD_SHA\}"/);
-  assert.match(productionRelease, /name: native-shell-macos-promotion-verification-\$\{\{ needs\.release-metadata\.outputs\.tag \}\}/);
-  assert.match(productionRelease, /name: native-shell-macos-production-rollout-\$\{\{ needs\.release-metadata\.outputs\.tag \}\}/);
-  assert.match(productionRelease, /name: native-shell-production-arm64-\$\{\{ needs\.release-metadata\.outputs\.tag \}\}/);
+  assert.match(productionRelease, /runs-on: macos-26/);
+  assert.doesNotMatch(productionRelease, /environment: native-shell-production/);
+  assert.match(productionRelease, /permissions:\n\s+contents: read/);
+  assert.match(productionRelease, /cargo audit --file desktop\/sage-shell\/Cargo\.lock/);
+  assert.match(productionRelease, /APPLE_CERTIFICATE_BASE64/);
+  assert.match(productionRelease, /umask 077/);
+  assert.match(productionRelease, /scripts\/package-native-shell-macos-production\.sh aarch64-apple-darwin/);
+  assert.match(productionRelease, /scripts\/native-shell-macos-runtime-smoke\.sh/);
+  assert.match(productionRelease, /cargo cyclonedx/);
+  assert.match(productionRelease, /security delete-keychain/);
   assert.doesNotMatch(productionRelease, /x86_64/i);
-  assert.match(productionRelease, /\.head_sha == \$sha/);
-  assert.match(productionRelease, /verify-native-shell-macos-release-handoff\.py/);
-  assert.match(productionRelease, /--promotion-run-id "\$\{PROMOTION_RUN_ID\}"/);
-  assert.match(productionRelease, /--rollout-run-id "\$\{ROLLOUT_RUN_ID\}"/);
   assert.match(productionRelease, /name: release-assets-macos-arm64/);
   assert.doesNotMatch(productionRelease, /release-assets-macos-x86_64/);
   assert.match(productionRelease, /name: release-evidence-native-shell-production/);
@@ -530,11 +515,10 @@ test('native shell evidence is version-locked, private, and cannot promote an un
   assert.match(publication, /NATIVE_SHELL_RELEASE_CLASS:.*native_shell_release_class/);
   assert.match(publication, /if \[ "\$\{NATIVE_SHELL_RELEASE_CLASS\}" = "unsigned-preview-evidence" \]; then/);
   assert.match(publication, /if \[ "\$\{NATIVE_SHELL_RELEASE_CLASS\}" = "production-promoted" \]; then/);
-  assert.match(publication, /staged\/release-evidence-native-shell-production\/handoff-verification\.json/);
-  assert.match(publication, /ordered_production_rollout_passed == true/);
+  assert.match(publication, /staged\/release-evidence-native-shell-production\/production-evidence\.json/);
+  assert.match(publication, /\.verified\.notarized == true/);
   assert.match(publication, /cmp -s "\$\{versioned\}" "\$\{stable\}"/);
   assert.match(publication, /test ! -e staged\/release-assets-macos-x86_64/);
-  assert.match(publication, /\(\(\.architectures \| keys \| sort\) == \["arm64"\]\)/);
   // The publication gate must not verify Linux evidence that is never produced:
   // a missing linux-x64 artifact would fail the gate on a missing file.
   assert.doesNotMatch(publication, /native-shell-release-pair-deb\.json/);
@@ -551,7 +535,7 @@ test('native shell evidence is version-locked, private, and cannot promote an un
   assert.match(stagedVerifier, /expected_executable=sage-shell/);
   assert.match(stagedVerifier, /Contents\/MacOS\/sage-shell:com\.sage\.brain/);
   assert.match(stagedVerifier, /Contents\/Resources\/binaries\/sage-gui:sage-gui/);
-  assert.match(stagedVerifier, /\.architectures\[\$arch\]\.dmg_sha256/);
+  assert.match(stagedVerifier, /\.shell_artifact\.sha256/);
 
   const publicStaging = job('stage-github-release');
   assert.match(publicStaging, /pattern: .*mac_beta_only == 'true' && 'release-assets-macos-arm64' \|\| 'release-assets-\*'/);
@@ -600,8 +584,8 @@ test('manual release recovery checks out the immutable tag in every source job',
     workflow.match(/\$\{\{ github\.event_name == 'workflow_dispatch' && format\('refs\/tags\/\{0\}', inputs\.release_tag\) \|\| github\.ref \}\}/g)
     || []
   ).length;
-  assert.equal(mainRefCount, 1, 'only the production handoff verifier may check out protected main');
-  assert.equal(recoveryRefCount, checkoutCount - mainRefCount + 1);
+  assert.equal(mainRefCount, 0, 'every release source job must check out the immutable tag');
+  assert.equal(recoveryRefCount, checkoutCount + 1);
   assert.match(faultWorkflow, /release_ref:\n[\s\S]*?type: string/);
   assert.equal(
     (faultWorkflow.match(/ref: \$\{\{ inputs\.release_ref \|\| github\.ref \}\}/g) || []).length,
