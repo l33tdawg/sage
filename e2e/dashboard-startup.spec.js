@@ -2681,6 +2681,41 @@ test("3D Brain paints cached Memories and Agents instantly on toggle and fails c
   await expect(page.locator(".mrib .nn")).toHaveText("2");
 });
 
+test("top titlebar displays installed version and clickable SAGE process CPU/RAM telemetry", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page, "#/brain", r => r.fulfill({ json: { done: true } }));
+  await page.route("**/dashboard/health", route => route.fulfill({
+    json: {
+      sage: "running",
+      version: "12.0.0-rc.9",
+      uptime: "12m34s",
+      process: { cpu_percent: 2.3, memory_bytes: 157286400, goroutines: 48 },
+    },
+  }));
+  await page.route("**/dashboard/stats", route => route.fulfill({
+    json: { total_memories: 4, by_domain: { "alpha.team": 4 } },
+  }));
+  await page.route("**/dashboard/memory/graph?**", route => route.fulfill({ json: graph }));
+  await page.reload();
+  const versionBadge = page.locator(".top-bar h1 .sage-version");
+  await expect(versionBadge).toBeVisible();
+  await expect(versionBadge).toHaveText("v12.0.0-rc.9");
+  const telemetry = page.locator(".top-bar .topbar-telemetry");
+  await expect(telemetry).toBeVisible();
+  await expect(telemetry).toContainText("CPU 2.3%");
+  await expect(telemetry).toContainText("RAM 150 MB");
+  await telemetry.click();
+  await expect(page.locator(".top-bar .topbar-page")).toHaveText("Overview");
+  // Narrow viewports hide telemetry (<=1020px) and version pill (<=480px) without clipping.
+  await page.setViewportSize({ width: 900, height: 700 });
+  await expect(telemetry).toBeHidden();
+  await expect(versionBadge).toBeVisible();
+  await page.setViewportSize({ width: 480, height: 700 });
+  await expect(versionBadge).toBeHidden();
+  await expect(telemetry).toBeHidden();
+  expect(await page.locator(".top-bar").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
 for (const asset of ["/ui/css/sage.css", "/ui/js/vendor/preact.umd.js"]) {
   test("dashboard can reload while a dependency hangs: " + asset, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 256 });

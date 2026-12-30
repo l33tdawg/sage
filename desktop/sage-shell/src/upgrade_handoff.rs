@@ -605,7 +605,7 @@ mod tests {
     fn handoff_skips_when_on_disk_executable_has_same_inode() {
         let root = temp_root("same-inode");
         let home = make_private_home(&root);
-        let app = write_fake_bundle(&root, "com.sage.brain", "12.0.0-rc.8");
+        let app = write_fake_bundle(&root, "com.sage.brain", "12.0.0-rc.9");
         let identity = LaunchIdentity::from_executable(&app.join("Contents/MacOS/sage-shell"))
             .expect("valid identity");
         let mut last_checked = None;
@@ -615,7 +615,7 @@ mod tests {
             "12.0.0-rc.7",
             "com.sage.brain",
             true,
-            "12.0.0-rc.8",
+            "12.0.0-rc.9",
             "gD-4TTFUwkwhDaCViUyjTC8CQD0LMErnxItv_ADZ1FA",
             DaemonState::Ready,
             &mut last_checked,
@@ -629,7 +629,7 @@ mod tests {
     fn handoff_rejects_symlinks_and_writable_executables() {
         let root = temp_root("unsafe-files");
         let home = make_private_home(&root);
-        let app = write_fake_bundle(&root, "com.sage.brain", "12.0.0-rc.8");
+        let app = write_fake_bundle(&root, "com.sage.brain", "12.0.0-rc.9");
         let fake_identity = LaunchIdentity {
             bundle_root: app.clone(),
             exe_dev: 0,
@@ -646,7 +646,7 @@ mod tests {
                 "12.0.0-rc.7",
                 "com.sage.brain",
                 false,
-                "12.0.0-rc.8",
+                "12.0.0-rc.9",
                 "gD-4TTFUwkwhDaCViUyjTC8CQD0LMErnxItv_ADZ1FA",
                 DaemonState::Ready,
                 &mut last_checked,
@@ -667,7 +667,7 @@ mod tests {
                 "12.0.0-rc.7",
                 "com.sage.brain",
                 false,
-                "12.0.0-rc.8",
+                "12.0.0-rc.9",
                 "gD-4TTFUwkwhDaCViUyjTC8CQD0LMErnxItv_ADZ1FA",
                 DaemonState::Ready,
                 &mut last_checked,
@@ -682,7 +682,7 @@ mod tests {
     fn handoff_rejects_mismatched_plist_version_identifier_or_non_v12_daemon() {
         let root = temp_root("mismatched");
         let home = make_private_home(&root);
-        let app = write_fake_bundle(&root, "com.sage.brain", "12.0.0-rc.8");
+        let app = write_fake_bundle(&root, "com.sage.brain", "12.0.0-rc.9");
         let identity = LaunchIdentity {
             bundle_root: app.clone(),
             exe_dev: 0,
@@ -714,7 +714,7 @@ mod tests {
                 "12.0.0-rc.7",
                 "com.sage.brain",
                 false,
-                "12.0.0-rc.8",
+                "12.0.0-rc.9",
                 "gD-4TTFUwkwhDaCViUyjTC8CQD0LMErnxItv_ADZ1FA",
                 DaemonState::Draining,
                 &mut last_checked,
@@ -729,7 +729,7 @@ mod tests {
                 "12.0.0-rc.7",
                 "com.other.app",
                 false,
-                "12.0.0-rc.8",
+                "12.0.0-rc.9",
                 "gD-4TTFUwkwhDaCViUyjTC8CQD0LMErnxItv_ADZ1FA",
                 DaemonState::Ready,
                 &mut last_checked,
@@ -744,7 +744,7 @@ mod tests {
     fn handoff_stamp_prevents_cross_process_loops_and_allows_next_generation() {
         let root = temp_root("stamp");
         let home = make_private_home(&root);
-        let app = write_fake_bundle(&root, "com.sage.brain", "12.0.0-rc.8");
+        let app = write_fake_bundle(&root, "com.sage.brain", "12.0.0-rc.9");
         let identity = LaunchIdentity {
             bundle_root: app.clone(),
             exe_dev: 0,
@@ -757,7 +757,7 @@ mod tests {
             "12.0.0-rc.7",
             "com.sage.brain",
             true,
-            "12.0.0-rc.8",
+            "12.0.0-rc.9",
             "gD-4TTFUwkwhDaCViUyjTC8CQD0LMErnxItv_ADZ1FA",
             DaemonState::Starting,
             &mut last_checked,
@@ -773,7 +773,7 @@ mod tests {
             "12.0.0-rc.7",
             "com.sage.brain",
             true,
-            "12.0.0-rc.8",
+            "12.0.0-rc.9",
             "OsaHJwKSOo-lOiNLPYnvvcwoG3VrXS4nB78DYs_mGZ0",
             DaemonState::Ready,
             &mut fresh_checked,
@@ -793,7 +793,7 @@ mod tests {
             "12.0.0-rc.7",
             "com.sage.brain",
             true,
-            "12.0.0-rc.8",
+            "12.0.0-rc.9",
             "Z4t4seMiM55L6kwibiwsNWLxGGG59lOkc1t4Ks4jkbI",
             DaemonState::Ready,
             &mut next_checked,
@@ -814,7 +814,7 @@ mod tests {
                 "12.0.0-rc.7",
                 "com.sage.brain",
                 true,
-                "12.0.0-rc.8",
+                "12.0.0-rc.9",
                 "Z4t4seMiM55L6kwibiwsNWLxGGG59lOkc1t4Ks4jkbI",
                 DaemonState::Ready,
                 &mut symlink_checked,

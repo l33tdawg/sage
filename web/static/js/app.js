@@ -117,7 +117,7 @@ const html = window.html;
 // `go build` dev binary where main.version is "dev"). Keep in sync with the
 // release being built; stamped release builds override this via the live
 // /health read below.
-const SAGE_VERSION = 'v12.0.0-rc.8';
+const SAGE_VERSION = 'v12.0.0-rc.9';
 
 // Promise-based, themed replacement for the browser's blocking confirmation API.
 // Requests are immutable and serialized so independent actions cannot replace
@@ -6947,6 +6947,7 @@ function beginRerankerChange() {
 
 function useDashboardHealth() {
     const [health, setHealth] = useState(null);
+    const mounted = useRef(true);
     const change = useRef(null);
     const issued = useRef(0);
     const applied = useRef(0);
@@ -6954,12 +6955,17 @@ function useDashboardHealth() {
         ...data, embedder: { ...data.embedder, reranker: change.current },
     });
     useLayoutEffect(() => {
+        mounted.current = true;
         const notify = config => {
+            if (!mounted.current) return;
             change.current = config;
             setHealth(withChange);
         };
         rerankerChanges.add(notify);
-        return () => rerankerChanges.delete(notify);
+        return () => {
+            mounted.current = false;
+            rerankerChanges.delete(notify);
+        };
     }, []);
     // Register the read before starting it. A slow health reply can still
     // supply other fields, but must never undo a newer read or local edit.
@@ -6968,7 +6974,7 @@ function useDashboardHealth() {
         const boot = updateBoot;
         const previous = change.current;
         return data => {
-            if (boot !== updateBoot || id < applied.current) return false;
+            if (!mounted.current || boot !== updateBoot || id < applied.current) return false;
             applied.current = id;
             setHealth(change.current === previous ? data : withChange(data));
             return true;
@@ -9107,7 +9113,55 @@ function UptimeClock({ startedAt, paused }) {
     return startedAt === null ? '—' : formatUptime(Math.max(0, Math.round((now - startedAt) / 1000)));
 }
 
-function HealthBar({ paused }) {
+function formatProcessMemory(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '';
+    const mb = bytes / (1024 * 1024);
+    if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`;
+    return `${Math.max(1, Math.round(mb))} MB`;
+}
+
+const processTelemetryListeners = new Set();
+let latestProcessTelemetry = null;
+function publishProcessTelemetry(next) {
+    const normalized = next && typeof next === 'object' ? next : null;
+    if (latestProcessTelemetry === normalized || (
+        latestProcessTelemetry && normalized &&
+        latestProcessTelemetry.cpu_percent === normalized.cpu_percent &&
+        latestProcessTelemetry.memory_bytes === normalized.memory_bytes &&
+        latestProcessTelemetry.goroutines === normalized.goroutines
+    )) return;
+    latestProcessTelemetry = normalized;
+    for (const listener of processTelemetryListeners) listener(normalized);
+}
+
+function TopbarTelemetry({ onNavigate }) {
+    const [stats, setStats] = useState(() => latestProcessTelemetry);
+    useEffect(() => {
+        setStats(latestProcessTelemetry);
+        processTelemetryListeners.add(setStats);
+        return () => processTelemetryListeners.delete(setStats);
+    }, []);
+    if (!stats) return null;
+    const hasCpu = typeof stats.cpu_percent === 'number' && Number.isFinite(stats.cpu_percent);
+    const ramLabel = formatProcessMemory(stats.memory_bytes);
+    if (!hasCpu && !ramLabel) return null;
+    const cpuLabel = hasCpu ? `${stats.cpu_percent.toFixed(1)}%` : '';
+    const goroutines = Number.isFinite(stats.goroutines) && stats.goroutines > 0
+        ? ` · ${stats.goroutines} goroutines` : '';
+    const summary = [hasCpu ? `${cpuLabel} CPU` : '', ramLabel ? `${ramLabel} RAM` : ''].filter(Boolean).join(' · ');
+    return html`
+        <button type="button" class="topbar-telemetry" data-tauri-drag-region="false"
+            onClick=${() => onNavigate('overview')}
+            title=${`SAGE daemon: ${summary}${goroutines} — click for Node health`}
+            aria-label=${`SAGE daemon ${summary}. Open Node health`}>
+            ${hasCpu && html`<span class="topbar-telemetry-item"><span class="topbar-telemetry-k">CPU</span> ${cpuLabel}</span>`}
+            ${hasCpu && ramLabel && html`<span class="topbar-telemetry-sep" aria-hidden="true">·</span>`}
+            ${ramLabel && html`<span class="topbar-telemetry-item"><span class="topbar-telemetry-k">RAM</span> ${ramLabel}</span>`}
+        </button>
+    `;
+}
+
+function HealthBar({ paused, onVersion }) {
     const [health, beginHealthRead] = useDashboardHealth();
     const [compact, setCompact] = useState(() => matchMedia('(max-width: 560px)').matches);
     useEffect(() => {
@@ -9119,22 +9173,35 @@ function HealthBar({ paused }) {
     }, []);
     const [healthUnavailable, setHealthUnavailable] = useState(false);
     const startedAt = useRef(null);
+    const mounted = useRef(true);
+    const onVersionRef = useRef(onVersion);
+    onVersionRef.current = onVersion;
 
     useEffect(() => {
+        mounted.current = true;
         loadHealth();
         const interval = setInterval(loadHealth, 15000);
-        return () => clearInterval(interval);
+        return () => {
+            mounted.current = false;
+            clearInterval(interval);
+            publishProcessTelemetry(null);
+        };
     }, []);
 
     async function loadHealth() {
         const accept = beginHealthRead();
         try {
             const data = await fetchHealth();
-            if (!accept(data)) return;
+            if (!mounted.current || !accept(data)) return;
             setHealthUnavailable(false);
             startedAt.current = data.uptime ? performance.now() - parseUptimeSec(data.uptime) * 1000 : null;
+            if (data.version) onVersionRef.current?.(data.version);
+            publishProcessTelemetry(data.process);
         } catch (e) {
-            if (accept(null)) setHealthUnavailable(true);
+            if (mounted.current && accept(null)) {
+                setHealthUnavailable(true);
+                publishProcessTelemetry(null);
+            }
         }
     }
 
@@ -17777,6 +17844,11 @@ function App() {
     const [settingsTabRequest, setSettingsTabRequest] = useState({ tab: null, nonce: 0 });
     // Use the same running build identifier in the badge and Overview.
     const [sageVersion, setSageVersion] = useState(SAGE_VERSION);
+    const handleHealthVersion = useCallback(version => {
+        if (!version) return;
+        const next = displaySageVersion(version);
+        setSageVersion(prev => (prev === next ? prev : next));
+    }, []);
     useEffect(() => {
         let restartedVersion = '';
         try {
@@ -18239,7 +18311,8 @@ function App() {
                             event.preventDefault();
                             action.focus();
                         }
-                    }}><span class="topbar-brand">CEREBRUM </span><span class="sage-version" title="SAGE release">${sageVersion}</span><span class="topbar-sep" aria-hidden="true"> / </span><span class="topbar-page">${PAGE_LABELS[page] || 'Your SAGE Brain'}</span></h1>
+                    }}><span class="topbar-brand">CEREBRUM </span><span class="sage-version" title="Installed SAGE version">${sageVersion}</span><span class="topbar-sep" aria-hidden="true"> / </span><span class="topbar-page">${PAGE_LABELS[page] || 'Your SAGE Brain'}</span></h1>
+                <${TopbarTelemetry} onNavigate=${navigate} />
                 <div class="spacer"></div>
                 <button type="button" class="spotlight-trigger" onClick=${() => setShowSpotlight(true)}
                     title="Search brain (⌘K)" aria-label="Search brain">
@@ -18314,7 +18387,7 @@ function App() {
             ${page === 'settings' && html`<${SettingsPage} onRunSetup=${reviewSetup} requestedTab=${settingsTabRequest} />`}
 
             <${ChainActivityLog} sse=${sseRef.current} showActivity=${page !== 'explore'}>
-                <${HealthBar} paused=${showOnboarding !== false || showHelp} />
+                <${HealthBar} paused=${showOnboarding !== false || showHelp} onVersion=${handleHealthVersion} />
             <//>
         </main>
         ${showHelp && html`<${HelpOverlay} textSize=${textSize} onClose=${() => setShowHelp(false)} initialSection=${helpSection} />`}
