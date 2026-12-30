@@ -1,4 +1,4 @@
-name: sage-v12000-rc07-federation
+name: sage-v12000-rc08-federation
 
 services:
   relay:
@@ -27,7 +27,7 @@ services:
       context: ../..
       dockerfile: deploy/federation-acceptance/Dockerfile.node
       args:
-        VERSION: v12.0.0-rc.7-acceptance
+        VERSION: v12.0.0-rc.8-acceptance
         COMMIT: docker-acceptance
     environment:
       SAGE_HOME: /root/.sage

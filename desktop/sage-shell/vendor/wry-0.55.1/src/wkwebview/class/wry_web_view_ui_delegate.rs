@@ -164,9 +164,6 @@ define_class!(
         let new_window_req_handler = self.ivars().new_window_req_handler.as_ref()?;
         let request = action.request();
         let url = request.URL()?.absoluteString()?;
-        let current_window = webview.window()?;
-        let screen = current_window.screen()?;
-        let screen_frame = screen.frame();
 
         match new_window_req_handler(
           url.to_string(),
@@ -193,6 +190,9 @@ define_class!(
           },
         ) {
           NewWindowResponse::Allow => {
+            let current_window = webview.window()?;
+            let screen = current_window.screen()?;
+            let screen_frame = screen.frame();
             let mtm = MainThreadMarker::new().unwrap();
 
             let defaults = current_window.frame();

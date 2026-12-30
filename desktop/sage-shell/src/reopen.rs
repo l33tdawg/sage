@@ -104,6 +104,11 @@ mod imp {
     }
 
     #[cfg(target_os = "macos")]
+    pub fn current_executable() -> Option<PathBuf> {
+        kernel_executable(std::process::id())
+    }
+
+    #[cfg(target_os = "macos")]
     fn kernel_executable(pid: u32) -> Option<PathBuf> {
         let mut buf = [0u8; PROC_PIDPATHINFO_MAXSIZE];
         // SAFETY: buf is an initialized writable byte buffer with its exact capacity.
@@ -641,7 +646,9 @@ mod imp {
     }
 }
 
-pub use imp::{acquire_and_listen, try_handoff};
+#[cfg(target_os = "macos")]
+pub use imp::current_executable;
+pub use imp::{InstanceGuard, acquire_and_listen, try_handoff};
 
 #[cfg(target_os = "macos")]
 // The single-instance listener runs on a worker. Resolve the window on the

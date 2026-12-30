@@ -1,7 +1,7 @@
 # SAGE Roadmap
 
 **Status (December 27, 2026):** **v11.26.8 is the current release.**
-**v12.0.0-rc.7 is the current release candidate.** January 1, 2027 is the
+**v12.0.0-rc.8 is the current release candidate.** January 1, 2027 is the
 next release decision. The [macOS release checks](#v12---product-roadmap-capstone)
 are still open.
 App-v30 is the automatic upgrade ceiling after native arm64, native amd64, mixed-architecture,
@@ -169,7 +169,7 @@ upgrade in place across all future releases. Routine personal-node upgrades
 remain automatic; the exceptional legacy-lineage repair is deliberately an
 explicit, reviewed operator ceremony rather than a silent mutation.
 
-## v12.0.0-rc.7 release
+## v12.0.0-rc.8 release
 
 Beta 5 builds on v11.26.8 and adds the native Mac window for
 [CEREBRUM Explorer](../desktop/cerebrum-v12/README.md). It keeps later

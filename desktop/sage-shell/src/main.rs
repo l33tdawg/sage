@@ -8,6 +8,8 @@ mod restart;
 #[cfg(target_os = "macos")]
 mod startup;
 #[cfg(target_os = "macos")]
+mod upgrade_handoff;
+#[cfg(target_os = "macos")]
 mod webview_network;
 mod window;
 
@@ -57,6 +59,11 @@ enum ShellMenuRequest {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 struct ShellMenuState {
     sender: Mutex<mpsc::Sender<ShellMenuRequest>>,
+}
+
+struct InstanceGuardState {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    guard: Mutex<Option<reopen::InstanceGuard>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -199,6 +206,8 @@ fn main() {
     }
 
     let context = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    let launch_identity = upgrade_handoff::LaunchIdentity::capture();
 
     // On Mac, native Help covers WebKit's initial document. Wait for the
     // supervisor to request a specific recovery state or a pinned dashboard.
@@ -237,7 +246,9 @@ fn main() {
                     focus_main_window(&reopen_handle);
                 }) {
                     Ok(Some(guard)) => {
-                        app.manage(guard);
+                        app.manage(InstanceGuardState {
+                            guard: Mutex::new(Some(guard)),
+                        });
                     }
                     Ok(None) => {
                         // Another primary won the race between try_handoff and lock.
@@ -269,6 +280,8 @@ fn main() {
                         supervisor_session,
                         Some(supervisor_started),
                         menu_rx,
+                        #[cfg(target_os = "macos")]
+                        launch_identity,
                     )
                 });
                 supervisor_ready
@@ -600,11 +613,16 @@ fn supervise<R: tauri::Runtime>(
     session: SharedSession,
     mut initialized: Option<mpsc::SyncSender<()>>,
     menu_requests: mpsc::Receiver<ShellMenuRequest>,
+    #[cfg(target_os = "macos")] launch_identity: Option<upgrade_handoff::LaunchIdentity>,
 ) {
     let mut launch_attempt = None;
     let mut startup = StartupDisplay::Idle;
     let mut supervisor = restart::Supervisor::default();
     let mut offline_pack_checked = false;
+    #[cfg(target_os = "macos")]
+    let mut handoff_attempted = false;
+    #[cfg(target_os = "macos")]
+    let mut last_checked_handoff: Option<(u64, u64, String)> = None;
     let require_exact_release = app.config().identifier == PRODUCTION_BUNDLE_IDENTIFIER;
     // On Mac, let WebKit prepare the confined local recovery document while
     // the supervisor contacts the daemon. This signal only means the worker
@@ -642,7 +660,7 @@ fn supervise<R: tauri::Runtime>(
                     if let Some(child) = launch_attempt.take().and_then(|attempt| attempt.child) {
                         supervisor.track(status.instance_generation.clone(), child);
                     }
-                    attach_ready(&app, &session, &status);
+                    attach_ready(&app, &sage_home, &session, &status);
                 } else {
                     show_recovery(&app, &session, RecoveryView::Incompatible, None);
                 }
@@ -725,6 +743,31 @@ fn supervise<R: tauri::Runtime>(
                     } else {
                         view
                     };
+                    #[cfg(target_os = "macos")]
+                    if view == RecoveryView::VersionMismatch
+                        && !handoff_attempted
+                        && let Some(identity) = launch_identity.as_ref()
+                        && let control::StatusError::Incompatible {
+                            daemon_version: Some(ref daemon_version),
+                            instance_generation: Some(ref generation),
+                            daemon_state: Some(daemon_state),
+                            ..
+                        } = error
+                        && try_macos_upgrade_handoff(
+                            &app,
+                            &sage_home,
+                            &session,
+                            identity,
+                            require_exact_release,
+                            daemon_version,
+                            generation,
+                            daemon_state,
+                            &mut last_checked_handoff,
+                            &mut handoff_attempted,
+                        )
+                    {
+                        return;
+                    }
                     show_recovery_with_browser(&app, &session, view, None, browser_fallback);
                 } else {
                     show_recovery(&app, &session, view, None);
@@ -1528,8 +1571,107 @@ fn bundled_daemon_path<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<P
     Ok(path)
 }
 
+#[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
+fn try_macos_upgrade_handoff<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    sage_home: &Path,
+    session: &SharedSession,
+    identity: &upgrade_handoff::LaunchIdentity,
+    require_exact_release: bool,
+    daemon_version: &str,
+    instance_generation: &str,
+    daemon_state: control::DaemonState,
+    last_checked: &mut Option<(u64, u64, String)>,
+    handoff_attempted: &mut bool,
+) -> bool {
+    let check = upgrade_handoff::check_and_record_handoff(
+        sage_home,
+        identity,
+        env!("CARGO_PKG_VERSION"),
+        &app.config().identifier,
+        require_exact_release,
+        daemon_version,
+        instance_generation,
+        daemon_state,
+        last_checked,
+    );
+    let upgrade_handoff::HandoffCheck::Ready {
+        bundle_root,
+        normalized_version,
+    } = check
+    else {
+        return false;
+    };
+
+    *handoff_attempted = true;
+    // Drop the single-instance flock and unlink the old socket BEFORE launching
+    // the upgraded bundle so the new shell becomes primary immediately and old
+    // process teardown cannot delete the new instance's socket.
+    if let Some(state) = app.try_state::<InstanceGuardState>()
+        && let Ok(mut slot) = state.guard.lock()
+    {
+        drop(slot.take());
+    }
+
+    // Forward the resolved absolute SAGE_HOME whenever SAGE_HOME was explicitly
+    // set so LaunchServices (which spawns with CWD `/`) never misresolves a
+    // relative SAGE_HOME path.
+    let explicit_home = std::env::var_os("SAGE_HOME")
+        .filter(|value| !value.is_empty())
+        .map(|_| {
+            std::fs::canonicalize(sage_home)
+                .unwrap_or_else(|_| {
+                    if sage_home.is_absolute() {
+                        sage_home.to_path_buf()
+                    } else {
+                        std::env::current_dir()
+                            .map(|cwd| cwd.join(sage_home))
+                            .unwrap_or_else(|_| sage_home.to_path_buf())
+                    }
+                })
+                .into_os_string()
+        });
+    let mut cmd = upgrade_handoff::build_open_command(&bundle_root, explicit_home.as_deref());
+    match cmd.status() {
+        Ok(status) if status.success() => {
+            let msg = format!(
+                "handing off to upgraded bundle {} ({normalized_version})",
+                bundle_root.display()
+            );
+            eprintln!("SAGE shell: {msg}");
+            append_launch_log(sage_home, "SAGE native shell upgrade handoff", &msg);
+            app.exit(0);
+            true
+        }
+        other => {
+            let msg = format!(
+                "failed to launch upgraded bundle {} ({normalized_version}): {other:?}",
+                bundle_root.display()
+            );
+            eprintln!("SAGE shell: {msg}");
+            append_launch_log(sage_home, "SAGE native shell upgrade handoff", &msg);
+            // Best-effort restore the single-instance listener if relaunch failed.
+            let reopen_session = Arc::clone(session);
+            let reopen_handle = app.clone();
+            if let Ok(Some(guard)) = reopen::acquire_and_listen(sage_home, move |route| {
+                if let Some(route) = route.filter(|r| valid_route(r)) {
+                    enqueue_route(&reopen_session, route);
+                }
+                focus_main_window(&reopen_handle);
+            }) && let Some(state) = app.try_state::<InstanceGuardState>()
+                && let Ok(mut slot) = state.guard.lock()
+            {
+                *slot = Some(guard);
+            }
+            false
+        }
+    }
+}
+
 fn attach_ready<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] sage_home: &Path,
     session: &SharedSession,
     status: &control::Status,
 ) {
@@ -1572,6 +1714,10 @@ fn attach_ready<R: tauri::Runtime>(
         state.browser_fallback = None;
         dashboard_destination(&mut state, &pin, changed, current_url.as_ref(), now)
     };
+    #[cfg(target_os = "macos")]
+    if changed {
+        upgrade_handoff::clear_handoff_stamp(sage_home);
+    }
 
     if let Some(url) = destination
         && window.navigate(url).is_err()
@@ -2292,6 +2438,21 @@ mod tests {
             session.lock().unwrap().last_route.as_deref(),
             Some("/search?agent=agent-123")
         );
+        // Recovery browser_fallback must NEVER open inside the shell WebView
+        // via same-frame navigation while pin is None; it opens externally only.
+        let recovery_session = Arc::new(Mutex::new(ShellSession {
+            pin: None,
+            browser_fallback: Some(OriginPin {
+                scheme: "http".into(),
+                host: "127.0.0.1".into(),
+                port: 8080,
+            }),
+            ..ShellSession::default()
+        }));
+        assert!(!navigation_allowed(
+            &Url::parse("http://127.0.0.1:8080/ui/").unwrap(),
+            &recovery_session
+        ));
     }
 
     #[test]
@@ -3172,12 +3333,18 @@ os._exit(0 if mode == "drain" else 3)
         let matching = control::StatusError::Incompatible {
             message: "version skew".into(),
             version_mismatch: true,
+            daemon_version: Some("12.0.0-rc.8".into()),
+            instance_generation: Some("gD-4TTFUwkwhDaCViUyjTC8CQD0LMErnxItv_ADZ1FA".into()),
+            daemon_state: Some(control::DaemonState::Ready),
             browser_origin: Some(Box::new(Url::parse("http://127.0.0.1:8080").unwrap())),
             startup_proof: Some("expected".into()),
         };
         let missing = control::StatusError::Incompatible {
             message: "version skew".into(),
             version_mismatch: true,
+            daemon_version: Some("12.0.0-rc.8".into()),
+            instance_generation: Some("gD-4TTFUwkwhDaCViUyjTC8CQD0LMErnxItv_ADZ1FA".into()),
+            daemon_state: Some(control::DaemonState::Ready),
             browser_origin: Some(Box::new(Url::parse("http://127.0.0.1:8080").unwrap())),
             startup_proof: None,
         };
