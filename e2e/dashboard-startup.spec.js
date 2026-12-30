@@ -2687,7 +2687,7 @@ test("top titlebar displays installed version and clickable SAGE process CPU/RAM
   await page.route("**/dashboard/health", route => route.fulfill({
     json: {
       sage: "running",
-      version: "12.0.0-rc.9",
+      version: "12.0.0-rc.10",
       uptime: "12m34s",
       process: { cpu_percent: 2.3, memory_bytes: 157286400, goroutines: 48 },
     },
@@ -2699,13 +2699,13 @@ test("top titlebar displays installed version and clickable SAGE process CPU/RAM
   await page.reload();
   const versionBadge = page.locator(".top-bar h1 .sage-version");
   await expect(versionBadge).toBeVisible();
-  await expect(versionBadge).toHaveText("v12.0.0-rc.9");
+  await expect(versionBadge).toHaveText("v12.0.0-rc.10");
   const telemetry = page.locator(".top-bar .topbar-telemetry");
   await expect(telemetry).toBeVisible();
   await expect(telemetry).toContainText("CPU 2.3%");
   await expect(telemetry).toContainText("RAM 150 MB");
   await telemetry.click();
-  await expect(page.locator(".top-bar .topbar-page")).toHaveText("Overview");
+  await expect(page.locator(".top-bar .topbar-page")).toHaveText("Node health");
   // Narrow viewports hide telemetry (<=1020px) and version pill (<=480px) without clipping.
   await page.setViewportSize({ width: 900, height: 700 });
   await expect(telemetry).toBeHidden();

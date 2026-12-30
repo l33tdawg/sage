@@ -32,3 +32,5 @@ func pidIsLlamaServer(pid int) (bool, error) {
 	}
 	return strings.Contains(strings.ToLower(string(out)), strings.ToLower(serverBinaryName())), nil
 }
+
+func reapAdoptedChild(int) {}

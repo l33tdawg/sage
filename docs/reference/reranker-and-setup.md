@@ -1,4 +1,4 @@
-<!-- Reconciled through SAGE v12.0.0-rc.9. Cite file:line when behavior is non-obvious. -->
+<!-- Reconciled through SAGE v12.0.0-rc.10. Cite file:line when behavior is non-obvious. -->
 
 # SAGE Local Engines and First-Run Setup Reference (v11)
 
@@ -342,7 +342,7 @@ To turn the four exact files for the host architecture into a transferable pack,
 run:
 
 ```sh
-scripts/package-macos-offline-pack.sh v12.0.0-rc.9 /path/to/four-artifacts /path/to/output
+scripts/package-macos-offline-pack.sh v12.0.0-rc.10 /path/to/four-artifacts /path/to/output
 ```
 
 The v12 builder supports Apple Silicon `arm64` only and rejects `x86_64` or a
@@ -365,8 +365,8 @@ provisioning constants. To verify a transferred archive before use, without
 extracting it:
 
 ```sh
-scripts/verify-macos-offline-pack.sh v12.0.0-rc.9 arm64 \
-  /path/to/SAGE-Offline-Model-Pack-v12.0.0-rc.9-macOS-arm64.tar.gz
+scripts/verify-macos-offline-pack.sh v12.0.0-rc.10 arm64 \
+  /path/to/SAGE-Offline-Model-Pack-v12.0.0-rc.10-macOS-arm64.tar.gz
 ```
 
 The v12 verifier accepts `arm64` only and rejects `x86_64`. It checks the
@@ -760,7 +760,7 @@ Stop waits for the child to exit. For an adopted server it checks the saved
 PID against the process name before signaling, then waits for that process
 to disappear. If the five-second grace period expires, the manager remembers
 the retiring process. Start cannot adopt it while it drains
-(`stopLocked`, `internal/rerankd/rerankd.go:425`). On Unix the process name check is in
+(`stopLocked`, `internal/rerankd/rerankd.go:427`). On Unix the process name check is in
 `pidIsLlamaServer` (`internal/rerankd/rerankd_unix.go:33`).
 
 ### Secret hygiene

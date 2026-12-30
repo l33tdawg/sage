@@ -6,11 +6,11 @@
     "url": "https://github.com/l33tdawg/sage",
     "source": "github"
   },
-  "version": "12.0.0-rc.9",
+  "version": "12.0.0-rc.10",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/l33tdawg/sage:12.0.0-rc.9",
+      "identifier": "ghcr.io/l33tdawg/sage:12.0.0-rc.10",
       "transport": {
         "type": "stdio"
       }
