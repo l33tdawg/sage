@@ -17,7 +17,7 @@
 
 import { THREE, ForceGraph3D, UnrealBloomPass } from '/ui/js/vendor/sage-graph.bundle.js';
 import { MRI_LAYOUT, mriDepthForAge, mriVerticalPosition } from '/ui/js/mri-layout.js';
-import { createGraphLoadCoordinator, createEngramBloomCoordinator, mapConnectome, agentConnections, createConnectomeActivityTracker, createConnectomeReloadIntent, synapsePlasticity, neuronDormancy, createNeuronBirthTracker, neuronTint, mapEngrams, stripBloom, applyEngramBloom } from '/ui/js/connectome-map.js';
+import { createGraphLoadCoordinator, createEngramBloomCoordinator, createGraphSnapshotCache, cloneGraphSnapshot, snapshotSignature, mapConnectome, agentConnections, createConnectomeActivityTracker, createConnectomeReloadIntent, synapsePlasticity, neuronDormancy, createNeuronBirthTracker, neuronTint, mapEngrams, stripBloom, applyEngramBloom } from '/ui/js/connectome-map.js';
 import { createModeHull } from '/ui/js/mode-hull.js';
 import { graphAvailabilityAfterFailure } from '/ui/js/graph-availability.js';
 
@@ -380,7 +380,7 @@ export const DEFAULT_MRI_NODE_LIMIT = 1500;
 async function loadGraph(fetchUrl, signal) {
   try {
     const r = await fetch(fetchUrl, { credentials: 'same-origin', signal });
-    if (!r.ok) throw new Error('HTTP '+r.status);
+    if (!r.ok) { const err = new Error('HTTP '+r.status); err.status = r.status; throw err; }
     const g = await r.json();
     // Empty (no memories yet) is a valid state — render a blank brain, never
     // synthetic/placeholder data. Guard every field against a null body.
@@ -411,7 +411,7 @@ async function loadGraph(fetchUrl, signal) {
 async function loadSynapses(fetchUrl, signal) {
   try {
     const r = await fetch(fetchUrl, { credentials: 'same-origin', signal });
-    if (!r.ok) throw new Error('HTTP '+r.status);
+    if (!r.ok) { const err = new Error('HTTP '+r.status); err.status = r.status; throw err; }
     return mapConnectome(await r.json());
   } catch (err) {
     console.warn('[mri] connectome unavailable:', err.message);
@@ -890,7 +890,17 @@ export function mountMriBrain(container, opts = {}) {
   // Mode-aware source: the memory graph (domain-drillable) or the connectome.
   const fetchActive = (requestMode, signal) => requestMode === 'connectome'
     ? loadSynapses(SYNAPSE_URL, signal) : loadGraph(urlFor(), signal);
-  const graphLoads = createGraphLoadCoordinator();
+  const graphCache = createGraphSnapshotCache();
+  let renderedSignature = null;
+  const graphLoads = Object.assign(createGraphLoadCoordinator(), {
+    cacheEpoch: (m) => graphCache.epoch(m),
+    peekCache: (m, d) => graphCache.peek(m, d),
+    getCache: (m, d) => graphCache.get(m, d),
+    setCache: (m, d, data, sig, ep) => graphCache.set(m, d, data, sig, ep),
+    deleteCache: (m, d) => graphCache.delete(m, d),
+    clearCache: (m) => graphCache.clear(m),
+    resetSignature: () => { renderedSignature = null; },
+  });
   // Card requests have their own ordering. They must not cancel a graph reload.
   const relatedLoads = createGraphLoadCoordinator();
   const bloomLoads = createEngramBloomCoordinator();
@@ -1101,7 +1111,14 @@ export function mountMriBrain(container, opts = {}) {
   function restoreSelectedAgent(d){
     if (!selectedAgentID) return;
     const selected = d.nodes.find(n=>n.isNeuron && n.agent_id===selectedAgentID);
-    if (!selected) { clearAgentSelection(); const status=$('.sr-status'); if(status) status.textContent='Selected agent is no longer available.'; return; }
+    if (!selected) {
+      leaveFocusForGraphReplacement();
+      clearAgentSelection();
+      if (Graph) Graph.nodeColor(nodeColorRGBA);
+      const status=$('.sr-status');
+      if(status) status.textContent='Selected agent is no longer available.';
+      return;
+    }
     selectedAgentNode=selected; renderAgentInspector(selected); focusNeuron(selected);
     if (selectedMemoryState && ['ready','updating','stale'].includes(selectedMemoryState.status)) {
       const composed=applyEngramBloom(Graph.graphData(), selectedMemoryState.memories||[], selected, focusSet, placeNear);
@@ -1504,6 +1521,38 @@ export function mountMriBrain(container, opts = {}) {
   }
   startDormancyDecay();
 
+  function clearRenderedGraph(availability = 'loading') {
+    renderedMode = null;
+    renderedSignature = null;
+    rendered = { nodes: [], links: [] };
+    if (Graph) Graph.graphData(rendered);
+    buildLobes(rendered);
+    populateAgentPicker(rendered);
+    for (const name of ['.nn', '.ne', '.nc']) $(name).textContent = '—';
+    if (availability === 'loading') {
+      $('.flag').textContent = 'Loading…';
+      $('.sr-status').textContent = '';
+      reportGraphAvailability('loading');
+    }
+  }
+
+  function applyCachedGraph(entry, requestMode) {
+    const d = entry.data;
+    placeActive(d.nodes);
+    resolveConnectomeLinks(d);
+    markConnectomeFiring(d, false, false);
+    markConnectomeBirths(d);
+    Graph.graphData(d);
+    rendered = d;
+    renderedMode = requestMode;
+    renderedSignature = entry.signature;
+    if (requestMode === 'connectome') selectedSnapshotAt = entry.cachedAt;
+    refreshCounts(d);
+    reportGraphAvailability('ready');
+    buildLobes(d);
+    populateAgentPicker(d);
+  }
+
   const connectomeReloadIntent = createConnectomeReloadIntent();
   function load(fromConnectomeTick = false){
     if (fromConnectomeTick) connectomeReloadIntent.requestTick();
@@ -1514,16 +1563,43 @@ export function mountMriBrain(container, opts = {}) {
     }
     const controller = new AbortController();
     graphLoadInFlight = controller;
+    const requestDomain = currentDomain;
     const request = graphLoads.begin(mode);
+    const requestEpoch = graphLoads.cacheEpoch?.(request.mode);
     const tickGeneration = connectomeReloadIntent.begin(request.mode);
     const tickAware = tickGeneration > 0;
     if(request.mode==='connectome'&&selectedAgentNode) setInspectorLive('updating');
     // A drill / reload leaves focus mode even when the replacement fetch fails.
     leaveFocusForGraphReplacement();
+    if (renderedMode !== request.mode && Graph) {
+      const cached = graphLoads.getCache?.(request.mode, requestDomain);
+      if (cached) {
+        try { applyCachedGraph(cached, request.mode); }
+        catch {
+          graphLoads.deleteCache?.(request.mode, requestDomain);
+          clearRenderedGraph('loading');
+        }
+      } else if (rendered && rendered.nodes && rendered.nodes.length > 0) {
+        // Guard against TTL expiration between resetGraphScope() peek and load() get.
+        clearRenderedGraph('loading');
+      }
+    }
     fetchActive(request.mode, controller.signal).then(d => {
       if (disposed || !Graph || !graphLoads.isCurrent(request, mode)) return;
       clearTimeout(graphRetryTimer);
       resetGraphRetry();
+      const cleanSnapshot = cloneGraphSnapshot(d);
+      const nextSig = snapshotSignature(cleanSnapshot);
+      if (renderedMode === request.mode && renderedSignature === nextSig && !tickAware && !selectedMemoryRefreshPending) {
+        graphLoads.setCache?.(request.mode, requestDomain, cleanSnapshot, nextSig, requestEpoch);
+        if (request.mode === 'connectome') {
+          selectedSnapshotAt = Date.now();
+          if (selectedAgentNode) setInspectorLive('ready');
+        }
+        reportGraphAvailability('ready');
+        connectomeReloadIntent.settle(request.mode, tickGeneration, true);
+        return;
+      }
       placeActive(d.nodes);
       resolveConnectomeLinks(d);
       markConnectomeFiring(d, tickAware, connectomeReloadIntent.isPending(request.mode) && !tickAware);
@@ -1534,6 +1610,8 @@ export function mountMriBrain(container, opts = {}) {
       Graph.graphData(d);
       rendered = d;
       renderedMode = request.mode;
+      renderedSignature = nextSig;
+      graphLoads.setCache?.(request.mode, requestDomain, cleanSnapshot, nextSig, requestEpoch);
       // Old announcements can include a memory, agent or peer no longer present.
       $('.sr-status').textContent = '';
       if(request.mode==='connectome') selectedSnapshotAt=Date.now();
@@ -1552,8 +1630,18 @@ export function mountMriBrain(container, opts = {}) {
         }
       }
       connectomeReloadIntent.settle(request.mode, tickGeneration, true);
-    }).catch(() => {
+    }).catch(err => {
       if (disposed || !graphLoads.isCurrent(request, mode)) return;
+      if (err && (err.status === 401 || err.status === 403)) {
+        graphLoads.clearCache?.();
+        leaveFocusForGraphReplacement();
+        hideTip();
+        $('.tip').replaceChildren();
+        clearAgentSelection(false);
+        clearRenderedGraph('unavailable');
+      } else {
+        graphLoads.deleteCache?.(request.mode, requestDomain);
+      }
       // The renderer deliberately retains its last verified graph on transport,
       // parse, or projection-refresh failures. Reflect that truth in the parent
       // UI instead of covering safe data with the hard-unavailable overlay. A
@@ -1598,6 +1686,8 @@ export function mountMriBrain(container, opts = {}) {
       return;
     }
     renderedMode = null;
+    graphLoads.resetSignature?.();
+    if (graphLoads.peekCache?.(mode, currentDomain)) return;
     rendered = {nodes:[], links:[]};
     Graph.graphData(rendered);
     buildLobes(rendered);
@@ -1614,6 +1704,7 @@ export function mountMriBrain(container, opts = {}) {
   function selectDomain(next) {
     if (mode !== 'memory' || currentDomain === next) return;
     currentDomain = next;
+    graphLoads.clearCache?.('memory');
     resetGraphScope();
     if (Graph) {
       load();
@@ -1865,11 +1956,13 @@ export function mountMriBrain(container, opts = {}) {
     if (returnFocus) $('.b-rot').focus({ preventScroll: true });
   }
 
-  function initializeGraph(data) {
+  function initializeGraph(data, requestDomain = currentDomain, requestEpoch) {
     if (disposed) return;
     clearTimeout(graphRetryTimer);
     resetGraphRetry();
     $('.boot').style.display = 'none';
+    const cleanSnapshot = cloneGraphSnapshot(data);
+    const nextSig = snapshotSignature(cleanSnapshot);
     placeActive(data.nodes);
     resolveConnectomeLinks(data);
     markConnectomeFiring(data, false);
@@ -1884,6 +1977,8 @@ export function mountMriBrain(container, opts = {}) {
     refreshCounts(data);
     rendered = data;
     renderedMode = mode;
+    renderedSignature = nextSig;
+    graphLoads.setCache?.(mode, requestDomain, cleanSnapshot, nextSig, requestEpoch);
     if (mode === 'connectome') selectedSnapshotAt = Date.now();
     reportGraphAvailability('ready');
     watchGraph();
@@ -2123,10 +2218,12 @@ export function mountMriBrain(container, opts = {}) {
 
   function acquireInitialGraph() {
     reportGraphAvailability('loading');
+    const requestDomain = currentDomain;
     const request = graphLoads.begin(mode);
+    const requestEpoch = graphLoads.cacheEpoch?.(request.mode);
     fetchActive(request.mode).then(d => {
       if (disposed || !graphLoads.isCurrent(request, mode)) return;
-      initializeGraph(d);
+      initializeGraph(d, requestDomain, requestEpoch);
       // Deep-link: auto-bloom a requested agent's lobe on first connectome paint.
       if (focusAgent && !autoBloomed && mode === 'connectome' && rendered) {
         const target = rendered.nodes.find(nd => nd.isNeuron && (nd.agent_id || nd.id) === focusAgent);
@@ -2166,6 +2263,7 @@ export function mountMriBrain(container, opts = {}) {
   // Access events only invalidate; never use their payload as graph data.
   if (typeof opts.sse?.on === 'function') {
     const reauthorize=()=>{
+      graphLoads.clearCache?.();
       currentDomain = null;
       selectedMemoryRefreshPending = false;
       const inspector = $('.agent-inspector');
@@ -2183,6 +2281,12 @@ export function mountMriBrain(container, opts = {}) {
     subs.push(opts.sse.on('access', reauthorize));
     subs.push(opts.sse.on('recovery', reauthorize));
     subs.push(opts.sse.on('forget', reauthorize));
+    ['remember','reinstate','cocommit','import','update','consensus'].forEach(eventName => {
+      subs.push(opts.sse.on(eventName, () => graphLoads.clearCache?.('memory')));
+    });
+    ['connectome','agent'].forEach(eventName => {
+      subs.push(opts.sse.on(eventName, () => graphLoads.clearCache?.('connectome')));
+    });
   }
   acquireInitialGraph();
 
@@ -2351,6 +2455,7 @@ export function mountMriBrain(container, opts = {}) {
 
   return function cleanup(){
     disposed = true;
+    graphCache.clear();
     graphLoadInFlight?.abort();
     bloomLoads.invalidate();
     clearTimeout(graphRetryTimer);

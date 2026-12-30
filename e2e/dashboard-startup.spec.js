@@ -2612,6 +2612,75 @@ test("3D Brain starts unobstructed with live SSE pulse, mode switcher, and ⌘K 
   await expect(spotlight).toHaveCount(0);
 });
 
+test("3D Brain paints cached Memories and Agents instantly on toggle and fails closed on 403", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  let memoryReads = 0, synapseReads = 0;
+  let holdNextMemory = null, holdNextSynapse = null, failNextMemory403 = false;
+  await open(page, "#/brain", r => r.fulfill({ json: { done: true } }));
+  await page.route("**/dashboard/stats", route => route.fulfill({
+    json: { total_memories: 2, by_domain: { "alpha.team": 2 } },
+  }));
+  await page.route("**/dashboard/memory/graph?**", async route => {
+    memoryReads++;
+    if (failNextMemory403) return route.fulfill({ status: 403, json: { error: "revoked" } });
+    if (holdNextMemory) {
+      const gate = holdNextMemory;
+      holdNextMemory = null;
+      await gate.promise;
+    }
+    return route.fulfill({ json: graph });
+  });
+  await page.route("**/dashboard/network/synapses**", async route => {
+    synapseReads++;
+    if (holdNextSynapse) {
+      const gate = holdNextSynapse;
+      holdNextSynapse = null;
+      await gate.promise;
+    }
+    return route.fulfill({
+      json: {
+        neurons: [
+          { agent_id: "ag-1", name: "fulcrum", display_name: "Fulcrum", role: "member", domain: "ops" },
+          { agent_id: "ag-2", name: "rivet", display_name: "Rivet", role: "member", domain: "ops" },
+        ],
+        synapses: [{ from_agent: "ag-1", to_agent: "ag-2", count: 4, last_fired: "2026-12-30T00:00:00Z" }],
+      },
+    });
+  });
+  await page.reload();
+  // Warm memory cache (shared `graph` fixture has total: 4).
+  await expect(page.locator(".mrib .nn")).toHaveText("4");
+  // Switch to Agents to warm connectome cache (2 neurons, 1 synapse).
+  await page.locator(".mrib .ms-connectome").click();
+  await expect(page.locator(".mrib .nn")).toHaveText("2");
+  await expect(page.locator(".mrib .ne")).toHaveText("1");
+  // Hold the background SWR fetch for Memories — toggle must still paint cached count immediately!
+  const memGate = (holdNextMemory = Promise.withResolvers());
+  await page.locator(".mrib .ms-memory").click();
+  await expect(page.locator(".mrib .nn")).toHaveText("4");
+  await expect(page.locator(".mrib .flag")).not.toHaveText("Loading…");
+  memGate.resolve();
+  // Hold the background SWR fetch for Agents — toggle back must also paint cached neurons & synapses immediately!
+  const synGate1 = (holdNextSynapse = Promise.withResolvers());
+  await page.locator(".mrib .ms-connectome").click();
+  await expect(page.locator(".mrib .nn")).toHaveText("2");
+  await expect(page.locator(".mrib .ne")).toHaveText("1");
+  synGate1.resolve();
+  await expect.poll(() => memoryReads).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => synapseReads).toBeGreaterThanOrEqual(2);
+  // 403 revocation on background refresh must fail closed, clear cached data, and drop all modes.
+  failNextMemory403 = true;
+  await page.locator(".mrib .ms-memory").click();
+  await expect(page.locator(".mrib .nn")).toHaveText("—");
+  await expect(page.locator(".mrib .flag")).toContainText("unavailable");
+  // Connectome cache must also be evicted after 403 (unavailable notice exposes .b-mode).
+  const synGate2 = (holdNextSynapse = Promise.withResolvers());
+  await page.locator(".mrib .b-mode").click();
+  await expect(page.locator(".mrib .nn")).toHaveText("—");
+  synGate2.resolve();
+  await expect(page.locator(".mrib .nn")).toHaveText("2");
+});
+
 for (const asset of ["/ui/css/sage.css", "/ui/js/vendor/preact.umd.js"]) {
   test("dashboard can reload while a dependency hangs: " + asset, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 256 });
