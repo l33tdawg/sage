@@ -248,11 +248,11 @@ fn compatible_release_for_bundle(value: &str, shell: &str, require_exact_release
     let major = parts[0].parse::<u64>().ok();
     let minor = parts[1].parse::<u64>().ok();
     if require_exact_release {
-        return major == Some(12) && minor == Some(0) && value == shell;
+        return major == Some(12) && value == shell;
     }
-    // Keep v11 bridge compatibility, but only qualify exact v12.0 pairs.
+    // Keep v11 bridge compatibility, and require exact version pairs for v12.x.
     (major == Some(11) && matches!(minor, Some(10..=26)))
-        || (major == Some(12) && minor == Some(0) && value == shell)
+        || (major == Some(12) && value == shell)
 }
 
 fn valid_semver_number(value: &str) -> bool {
@@ -1141,7 +1141,12 @@ mod tests {
         assert!(!compatible_release(shell, "11.26.1"));
         assert!(!compatible_release("12.0.0", shell));
         assert!(!compatible_release("12.0.0-rc.2", shell));
-        assert!(!compatible_release("12.1.0", "12.1.0"));
+        assert!(compatible_release("12.1.0", "12.1.0"));
+        assert!(!compatible_release("12.1.0", "12.0.0"));
+        assert!(is_valid_v12_release("12.0.0"));
+        assert!(is_valid_v12_release("12.1.0"));
+        assert!(!is_valid_v12_release("13.0.0"));
+        assert!(!is_valid_v12_release("11.26.10"));
         assert!(!compatible_release("12.0.01", "12.0.01"));
 
         // Production bundle (com.sage.brain) rejects running v11 daemons so an

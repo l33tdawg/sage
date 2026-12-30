@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/l33tdawg/sage/internal/embedding"
@@ -59,6 +60,7 @@ var (
 // a duplicate.
 type Manager struct {
 	mu       sync.Mutex
+	busy     atomic.Bool // true while Start or Stop holds mu (not the brief child reaper)
 	dataDir  string
 	port     int
 	cmd      *exec.Cmd       // our spawned child, nil when adopted or not running
@@ -277,7 +279,11 @@ func (m *Manager) probe(ctx context.Context) bool {
 // polled until it both clears /health and serves a real rerank.
 func (m *Manager) Start(ctx context.Context) (string, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.busy.Store(true)
+	defer func() {
+		m.busy.Store(false)
+		m.mu.Unlock()
+	}()
 
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -391,11 +397,24 @@ func (m *Manager) healthOK(ctx context.Context) bool {
 // Stop terminates the sidecar: our own child if we spawned it, otherwise the
 // pidfile process from a previous node incarnation (best-effort).
 func (m *Manager) Stop() error {
-	// Startup may be running outside the dashboard on a daemon restart.
-	if !m.mu.TryLock() {
-		return ErrBusy
+	// Startup or another Stop may be in progress outside the dashboard (e.g.
+	// daemon boot); fail fast with ErrBusy rather than blocking behind a long
+	// model load. If mu is only held briefly by the child reaper clearing
+	// exited state, wait for it to finish instead of returning a spurious ErrBusy.
+	for {
+		if m.mu.TryLock() {
+			break
+		}
+		if m.busy.Load() {
+			return ErrBusy
+		}
+		time.Sleep(time.Millisecond)
 	}
-	defer m.mu.Unlock()
+	m.busy.Store(true)
+	defer func() {
+		m.busy.Store(false)
+		m.mu.Unlock()
+	}()
 	return m.stopLocked()
 }
 
@@ -457,11 +476,13 @@ func (m *Manager) stopLocked() error {
 	}
 	deadline := time.Now().Add(grace)
 	for {
+		reapAdoptedChild(m.stopping)
 		running, err := pidIsLlamaServer(m.stopping)
 		if err != nil {
 			return fmt.Errorf("verify managed reranker shutdown: %w", err)
 		}
 		if !running {
+			reapAdoptedChild(m.stopping)
 			break
 		}
 		if time.Now().After(deadline) {

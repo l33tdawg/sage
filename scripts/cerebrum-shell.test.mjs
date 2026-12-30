@@ -1173,9 +1173,10 @@ test('chain activity exposes committed RBAC changes and remains usable while emp
         'chain activity must clear buffered events on SSE disconnect');
 });
 
-test('chain health recognizes app-v26 as the current consensus protocol', () => {
-    assert.match(appSource, /const appVerTone = appVer === '26'/);
-    assert.match(appSource, /Green when current \(26\)\./);
+test('chain health recognizes app-v30 as the current consensus protocol', () => {
+    assert.match(appSource, /const appVerTone = appVerNum >= 30/);
+    assert.match(appSource, /Green when current \(30\)\./);
+    assert.doesNotMatch(appSource, /appVer === '26'/);
     assert.doesNotMatch(appSource, /appVer === '25'/);
     assert.doesNotMatch(appSource, /appVer === '22'/);
     assert.doesNotMatch(appSource, /appVer === '15'/);

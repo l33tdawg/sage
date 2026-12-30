@@ -117,7 +117,7 @@ const html = window.html;
 // `go build` dev binary where main.version is "dev"). Keep in sync with the
 // release being built; stamped release builds override this via the live
 // /health read below.
-const SAGE_VERSION = 'v12.0.0-rc.9';
+const SAGE_VERSION = 'v12.0.0-rc.10';
 
 // Promise-based, themed replacement for the browser's blocking confirmation API.
 // Requests are immutable and serialized so independent actions cannot replace
@@ -5712,9 +5712,9 @@ function SoftwareUpdate() {
         return labels[step] || step;
     };
     const offer = buildUpdateBanner(updateInfo);
-    // The updater compares against GitHub's stable release, never another beta.
+    // The updater compares against GitHub's stable release, never another prerelease.
     const macBeta = updateInfo?.platform?.startsWith('darwin/')
-        && /^v?12\.\d+\.\d+-beta\.\d+(?:\+|$)/.test(updateInfo.current_version);
+        && /^v?12\.\d+\.\d+-(?:beta|rc)\.\d+(?:\+|$)/.test(updateInfo.current_version);
     const needsInstaller = offer && !offer.restart_required && !offer.banner_can_install && !installed && !updating;
     const safeReleaseUrl = safeUpdateReleaseUrl(updateInfo?.release_url);
     const safeDownloadLink = safeUpdateReleaseUrl(updateInfo?.download_url);
@@ -17165,10 +17165,6 @@ function OverviewPage({ sse }) {
             ${opts.sub ? html`<div style="font-size:10px;color:var(--text-muted);margin-top:4px">${opts.sub}</div>` : ''}
         </div>`;
     };
-    const deferredTile = (label, help) => html`<div class="chain-stat-card" title="Coming in a later phase.">
-        <div class="chain-stat-value" style="color:var(--text-muted)">--</div>
-        <div class="chain-stat-label" style="display:inline-flex;align-items:center;gap:4px;justify-content:center;">${label} <${HelpTip} text=${help} /></div>
-    </div>`;
     const sectionCard = (title, help, pillNode, stale, body, headingRef) => html`<div class="settings-section">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
             <h2 ref=${headingRef} tabindex=${headingRef ? -1 : undefined} style="font-size:14px;font-weight:600;margin:0;color:var(--text);">${title}</h2>
@@ -17200,8 +17196,8 @@ function OverviewPage({ sse }) {
     // report a consensus app version yet, so do not cry "behind" (amber) on it.
     // Only a real version below the v11 baseline is genuinely behind. During a
     // rolling activation the intermediate fork rungs remain neutral; the
-    // current protocol turns green only once the mandatory app-v26 gate is active.
-    const appVerTone = appVer === '26' ? 'healthy' : (appVerNum > 0 && appVerNum < 15 ? 'degraded' : 'neutral');
+    // current protocol turns green once app-v30 is active.
+    const appVerTone = appVerNum >= 30 ? 'healthy' : (appVerNum > 0 && appVerNum < 15 ? 'degraded' : 'neutral');
     const appVerShown = (appVer && appVer !== '0') ? ('v' + appVer) : '--';
     const mempoolTxs = (chain && chain.mempool_txs != null) ? Number(chain.mempool_txs) : null;
     const mempoolHot = mempoolTxs != null && !isNaN(mempoolTxs) && mempoolTxs > 50;
@@ -17226,7 +17222,7 @@ function OverviewPage({ sse }) {
         tile(chain ? Number(chain.block_height || 0).toLocaleString() : '--', 'Block height', { color: 'var(--success)', title: 'Total blocks committed to the chain.' }),
         tile(fmtAge(blockElapsed), 'Last block age', { title: 'Time since the last committed block.', sub: chainIdle ? 'idle - not a stall' : '' }),
         tile(chain ? (chain.catching_up ? 'Catching up' : 'In sync') : '--', 'Sync state', { small: true, color: chain ? (chain.catching_up ? 'var(--warning)' : 'var(--success)') : undefined }),
-        tile(appVerShown, 'App version', { small: true, color: appVerTone === 'healthy' ? 'var(--success)' : (appVerTone === 'degraded' ? 'var(--warning)' : undefined), title: 'CometBFT app protocol version. Green when current (26).' }),
+        tile(appVerShown, 'App version', { small: true, color: appVerTone === 'healthy' ? 'var(--success)' : (appVerTone === 'degraded' ? 'var(--warning)' : undefined), title: 'CometBFT app protocol version. Green when current (30).' }),
         tile(chainIdle ? 'Idle' : (blockRate ? blockRate.toFixed(1) + 's' : '--'), 'Block rate', { small: chainIdle, title: 'Seconds per block, derived client-side from height deltas.' }),
         tile(uptimeDisplay, 'Node uptime', { small: true, title: 'Time since this node process started.' }),
         tile(chain && chain.mempool_txs != null ? chain.mempool_txs : '--', 'Pending transactions', { color: mempoolHot ? 'var(--warning)' : undefined, title: 'Unconfirmed transactions waiting in the mempool. Amber above 50 signals a backlog.' }),
@@ -17279,8 +17275,6 @@ function OverviewPage({ sse }) {
     const fedTiles = [
         tile(fed ? connections.length : '--', 'Connected nodes', { title: 'Other SAGE nodes federated with this one.' }),
         tile(fed ? activeCount : '--', 'Active agreements', { title: 'Cross-node agreements that are active and unexpired.' }),
-        deferredTile('Nodes reachable', 'Live reachability probing of federated nodes is coming in a later phase.'),
-        deferredTile('Last exchange', 'Tracking the last cross-node exchange time is coming in a later phase.'),
     ];
 
     // ---- section 5: embeddings ----
@@ -17422,7 +17416,7 @@ function ReembedBanner() {
     const eta = job.eta_seconds;
     const etaStr = (eta === null || eta === undefined) ? '' : (eta >= 60 ? `~${Math.ceil(eta / 60)} min left` : `~${Math.max(1, eta)} sec left`);
     return html`
-        <div style="position:fixed;top:0;left:0;right:0;z-index:2000;background:rgba(18,20,26,0.97);border-bottom:1px solid var(--border-light);backdrop-filter:blur(6px);box-shadow:0 2px 14px rgba(0,0,0,0.4);animation:reembedSlideDown 0.3s ease;">
+        <div style="position:fixed;top:0;left:0;right:0;z-index:2000;background:var(--bg-surface);border-bottom:1px solid var(--border-light);backdrop-filter:blur(8px);box-shadow:0 4px 18px rgba(0,0,0,0.18);animation:reembedSlideDown 0.3s ease;">
             <style>@keyframes reembedSlideDown { from { transform: translateY(-100%); opacity: 0; } to { transform: translateY(0); opacity: 1; } }</style>
             <div style="max-width:920px;margin:0 auto;padding:9px 20px;display:flex;align-items:center;gap:12px;">
                 <span style="font-size:19px;line-height:1;">🧠</span>
@@ -18096,7 +18090,7 @@ function App() {
         if (authState !== 'ready') return;
         const onSpotlightKey = event => {
             if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
-                if (document.querySelector('dialog[open]') || showOnboarding) return;
+                if (document.querySelector('dialog[open], [aria-modal="true"]:not(.spotlight-dialog)') || showOnboarding) return;
                 event.preventDefault();
                 setShowSpotlight(open => !open);
             }
@@ -22238,8 +22232,8 @@ function FederationPage({ navigation, target, sse, onJoinNetwork } = {}) {
 // "CEREBRUM". Keyed by the same page ids used by navigate()/the sidebar.
 const PAGE_LABELS = {
     explore: 'Memory explorer',
-    overview: 'Overview',
-    brain: 'Home',
+    overview: 'Node health',
+    brain: '3D Brain',
     search: 'Search',
     tasks: 'Tasks',
     import: 'Import',

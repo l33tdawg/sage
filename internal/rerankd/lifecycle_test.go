@@ -8,8 +8,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -140,6 +142,32 @@ func TestStopWaitsForAdoptedSidecar(t *testing.T) {
 	require.NoError(t, adopted.Stop())
 	require.False(t, adopted.Probe(ctx))
 	require.NoFileExists(t, owner.pidFilePath())
+}
+
+func TestStopReapsUnwaitedDirectChildAfterExecAdoption(t *testing.T) {
+	// Simulate a llama-server direct child surviving syscall.Exec: no cmd.Wait()
+	// reaper goroutine exists in the new process, so stopping it would leave a
+	// zombie (Z) unless pidIsLlamaServer reaps with Wait4(WNOHANG) and ignores Z.
+	mgr := testSidecar(t)
+	cmd := exec.Command(mgr.managedBinaryPath(), "--port", strconv.Itoa(mgr.port))
+	cmd.SysProcAttr = sidecarSysProcAttr()
+	require.NoError(t, cmd.Start())
+	pid := cmd.Process.Pid
+	t.Cleanup(func() {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		var ws syscall.WaitStatus
+		_, _ = syscall.Wait4(pid, &ws, 0, nil)
+	})
+	require.NoError(t, os.WriteFile(mgr.pidFilePath(), []byte(strconv.Itoa(pid)), 0600))
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	require.Eventually(t, func() bool { return mgr.Probe(ctx) }, 5*time.Second, 50*time.Millisecond)
+
+	require.NoError(t, mgr.Stop())
+	require.False(t, mgr.Probe(ctx))
+	require.NoFileExists(t, mgr.pidFilePath())
+	require.ErrorIs(t, syscall.Kill(pid, 0), syscall.ESRCH, "adopted direct child zombie must be reaped")
 }
 
 func TestAdoptedStopKeepsPIDWhenProcessLookupFails(t *testing.T) {
