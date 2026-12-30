@@ -56,9 +56,8 @@ and [Security FAQ](SECURITY_FAQ.md).
 
 ## Quick Start
 
-**v12.0.0-rc.10 is a Mac candidate in testing.** The stable release is [v11.26.8](https://github.com/l33tdawg/sage/releases/tag/v11.26.8).
-Use an isolated test Mac or account with sample data. This beta replaces the v11 app and opens the same SAGE home. Back up the stopped node before changing apps.
-Testing an approved build? Read [install and rollback instructions](docs/mac-beta.md) and select v12 in the [Mac connection guide](https://l33tdawg.github.io/sage/connect.html?mac=v12#client-guides).
+**v12.0.0-rc.10 is the pre-GA release candidate** targeting Friday, January 1, 2027. The current stable release is [v11.26.10](https://github.com/l33tdawg/sage/releases/tag/v11.26.10).
+v12 wraps the local daemon in a signed, notarized native macOS desktop app (Apple Silicon, macOS 26+) and opens your existing `~/.sage/` home in place on `app-v30` with zero chain reset. Back up your stopped node before upgrading. See [docs/UPGRADING.md](docs/UPGRADING.md#moving-from-v11-to-v12-on-mac) and the [connection guide](https://l33tdawg.github.io/sage/connect.html).
 
 **Desktop:** [Download the latest release](https://github.com/l33tdawg/sage/releases/latest),
 open SAGE and complete setup in CEREBRUM. Choose your memory engine, connect an
@@ -104,8 +103,8 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-For the published build, use `ghcr.io/l33tdawg/sage:11.26.8`.
-This Mac beta does not publish a Docker image. For a locally built image you can pin a specific version with `ghcr.io/l33tdawg/sage:12.0.0-rc.10`.
+For the current published container, use `ghcr.io/l33tdawg/sage:11.26.10`.
+Once v12.0.0 publishes (or for a locally built image), pin a specific version with `ghcr.io/l33tdawg/sage:12.0.0-rc.10`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -307,14 +306,14 @@ for exact fields, recovery, and authorization rules.
 
 ## CEREBRUM Dashboard
 
-![CEREBRUM MRI brain — memories mapped inside a 3D brain with focused related notes](docs/screen-brain.png)
+![CEREBRUM v12 living 3D Brain inside the native macOS desktop app](docs/screen-brain.png)
 
-`http://127.0.0.1:8080/ui/` — a dashboard-native operator console centered on the 3D MRI memory brain, with chain health, agents, federation, semantic memory, recall tuning, vault recovery, tasks, imports, and updates around it. Every major workflow is available from the browser; the CLI stays there for automation and recovery.
+On Apple Silicon Macs (macOS 26+), SAGE opens CEREBRUM as a **native, signed & notarized desktop app** (Tauri 2, ~128 MiB RSS) with an overlay titlebar, live SAGE daemon CPU/RAM telemetry, `Cmd+K` Spotlight, and adaptive dark and light modes. Browser CEREBRUM remains available at `http://127.0.0.1:8080/ui/` on macOS, Windows, Linux, and headless/Docker nodes.
 
-| Control Board | Federation | Recall Engine |
-|:---:|:---:|:---:|
-| ![CEREBRUM overview dashboard](docs/screen-overview.png) | ![Federation join dashboard](docs/screen-network.png) | ![Recall engine settings](docs/screen-config.png) |
-| Chain health, quorum, agents, federation, and embeddings | One trust-only JOIN that prepares Direct and Secure relay automatically, followed by independent Read/Copy choices on each SAGE | Smart-memory setup, managed reranker install, and recall-depth tuning |
+| Memory Explorer | 3D Federation Globe | Node Health (`app-v30`) | Recall & Reranker Settings |
+|:---:|:---:|:---:|:---:|
+| ![CEREBRUM v12 Memory Explorer](docs/screen-explorer.png) | ![CEREBRUM v12 3D Federation Globe](docs/screen-network.png) | ![CEREBRUM v12 Node Health](docs/screen-overview.png) | ![CEREBRUM v12 Recall Settings](docs/screen-config.png) |
+| 2-pane explorer with provenance, source/audit trails, and time travel | Centered 3D Federation Globe with QR pairing and directional Read/Copy rules | Chain health on `app-v30`, quorum, agent roster, and local embedder status | Managed Ollama embeddings, local `llama-server` reranker, and memory modes |
 
 The dashboard also includes governed agent enrollment, Access Groups, domain
 permissions, separate CEREBRUM Root credential handover, import/export,
@@ -323,22 +322,23 @@ uses re-enrollment; historical memory authorship is preserved.
 
 ---
 
+<a id="release-history"></a>
 <details>
 <summary>Release notes and the v12 candidate</summary>
 
 ## What's New in v12.0.0-rc.10 (candidate)
 
-SAGE opens CEREBRUM in its own Mac window. Pick a memory and choose
-**View source trail** to see who filed it and follow the sources they cited.
-For a task, **Task ownership** distinguishes assignment, pickup, and completion.
-Move back in time to see which records were already on the map at a given date.
-The [Explorer guide](desktop/cerebrum-v12/README.md) explains how to read a
-partial history and how to practice sharing without changing access.
+SAGE v12 brings CEREBRUM into a **signed, notarized native macOS desktop app**
+(Apple Silicon, macOS 26+) built on Tauri 2 (~128 MiB RSS) over the same
+sovereign Go daemon, with zero chain reset from v11 (`app-v30` remains the
+automatic upgrade ceiling):
 
-The native app targets Apple Silicon on macOS 26 or later. The first upgrade
-from the v11 tray app uses the signed DMG. Browser CEREBRUM remains available.
-This candidate keeps app-v30 as the automatic upgrade ceiling.
-Source tree: SDK 12.0.0-rc.10. No SDK or container is distributed with this Mac beta.
+- **Living 3D Brain & titlebar telemetry:** Opens straight into the obsidian 3D Brain with instant WebGL mode caching (`Memories | Agents` Connectome switcher), RBAC-filtered SSE neural pulses, `Cmd+K` Spotlight, and clickable live daemon CPU/RAM telemetry in the titlebar.
+- **Native 2-pane workspace & 3D Federation Globe:** Edge-to-edge split views across [Memory Explorer](desktop/cerebrum-v12/README.md) (source trails, task ownership, time travel), Search, Agents, Access Controls, Settings, and a centered 3D Federation Globe.
+- **In-place v11 → v12 upgrade & MCP self-healing:** First v12 boot automatically rewrites stale v11 `Contents/MacOS/sage-gui` paths across `~/.claude.json`, `~/.codex/config.toml`, `~/.gemini`, `~/.mcp.json`, Claude hooks, Cursor/Windsurf configs, and writable CLI symlinks; `sage-shell` cryptographically verifies replaced bundles and hands off automatically during v12 updates.
+- **Security & reliability hardening:** Untrusted-WebView Tauri boundary with deny-by-default capabilities, private single-instance IPC (dropping `zbus`), hardened `rerankd` sidecar reaping across `syscall.Exec` restarts, and the encrypted-vault FTS5 startup deadlock fix.
+
+Browser CEREBRUM remains available on every platform. Source tree: SDK 12.0.0-rc.10.
 
 ## What's New in v11.26.8
 

@@ -4,6 +4,7 @@
 
 | Version | Supported |
 |---------|-----------|
+| 12.x    | Yes       |
 | 11.x    | Yes       |
 | < 11    | Security fixes only when practical |
 
@@ -29,7 +30,7 @@ Reporters will be credited in the changelog unless anonymity is requested.
 
 ## Scope
 
-- **SAGE Personal (sage-gui):** Single-user. Its management dashboard/API is intended for localhost on port 8080. Federation is separately opt-in and network-facing: a dedicated pinned-mTLS listener plus optional v11.6 libp2p NAT traversal/relay transport. Active agreements, certificate pins, and signed requests remain the federation authorization boundary.
+- **SAGE Personal (`SAGE.app` / `sage-gui`):** Single-user. On macOS 26+ (Apple Silicon), SAGE ships as a signed, notarized native Tauri 2 desktop app (`sage-shell`) wrapping the local `sage-gui` daemon with an untrusted-WebView boundary and deny-by-default capabilities. Its management dashboard/API is intended for localhost on port 8080. Federation is separately opt-in and network-facing: a dedicated pinned-mTLS listener plus optional libp2p NAT traversal/relay transport. Active agreements, certificate pins, and signed requests remain the federation authorization boundary.
 - **SAGE Enterprise:** Multi-node BFT consensus. Broader attack surface including inter-validator communication, RBAC, and federation.
 
 For a detailed security analysis, threat model, and known limitations, see [SECURITY_FAQ.md](SECURITY_FAQ.md).

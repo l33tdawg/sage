@@ -10,17 +10,20 @@ inside the MRI brain.
 
 ---
 
-## The MRI Brain
+## The Living 3D Brain
 
-CEREBRUM renders a brain-shaped wireframe with your memories placed inside it by
-domain and how settled they are. This is the brain view: drag to orbit, scroll
-to zoom, click a memory to focus its train of thought, and click open space to
-return to all memories.
+CEREBRUM opens straight into a 3D brain wireframe with your memories placed
+inside it by domain and how settled they are. Drag to orbit, scroll to zoom,
+click a memory to focus its train of thought, press **`Cmd+K` / `Ctrl+K`** to
+open Brain Spotlight, or click the live **`CPU · RAM`** pill in the titlebar to
+jump to **Node health**. Live RBAC-filtered SSE events emit subtle neural pulse
+rings without carrying memory plaintext in the event stream.
 
-### Switch to the agent Connectome
+### Switch to the Agent Connectome
 
-Choose **◉ connectome** in the lower HUD to replace memory nodes with the
-currently authorized agent projection. Each neuron is one active ordinary
+Use the floating top-center **`Memories | Agents`** segmented switcher to swap
+instantly (via cached WebGL state) between memory nodes and the currently
+authorized agent projection. Each neuron is one active ordinary
 agent; directed synapses are visible retained message traffic. Root, pending,
 removed, and caller-hidden identities are not rendered.
 

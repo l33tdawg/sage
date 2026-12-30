@@ -1,8 +1,8 @@
 # CEREBRUM 12 · Memory, time and ownership
 
-## Dashboard preview
+## Opening Memory Explorer
 
-In a build of this branch, choose **Try v12** from Home, open `/ui/#/explore`, or open the native shell with `sage://explore`. **Home** returns to the current dashboard. The explorer requests up to 250 committed memories through the existing dashboard graph. Search covers loaded excerpts and metadata. **Connect agent** offers tool setup, registration, activity checks and federation.
+In SAGE v12, open **Memory explorer** from the left sidebar (or navigate to `/ui/#/explore`, or open the native shell with `sage://explore`). **3D Brain** returns to the living 3D Brain home view. The explorer requests up to 250 committed memories through the existing dashboard graph. Search covers loaded excerpts and metadata. **Connect agent** offers tool setup, registration, activity checks and federation.
 
 If you use an encrypted ledger, choose **Lock CEREBRUM** in the task board, ownership or message history to hide the workspace without closing the dialog first. If the lock cannot be confirmed, the workspace stays hidden. Choose **Try locking again**. After unlocking, reopen the board to continue reviewing a task.
 
