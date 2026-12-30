@@ -1,8 +1,8 @@
 # SAGE Roadmap
 
 **Status (December 31, 2026):** **v12.0.0 is the current release.**
-The [macOS qualification, promotion, and 3-host rollout checks](#v12---product-roadmap-capstone)
-govern `v12.0.0` production distribution.
+Signed and notarized Apple Silicon macOS desktop bundles (`SAGE-v12.0.0-macOS-arm64.dmg`)
+ship alongside Windows, Linux, Docker, Python SDK, and MCP Registry releases.
 App-v30 is the automatic upgrade ceiling after native arm64, native amd64, mixed-architecture,
 real-process fault, replay, restart, and exact-state state-sync evidence
 passed. App-v31 remains compiled, explicit, and dormant. The Native Shell
@@ -181,7 +181,13 @@ restarts.
 
 See [UPGRADING.md](UPGRADING.md#moving-from-v11-to-v12-on-mac) for backup and
 rollback steps and the [bundle contract](design/macos-production-bundle.md) for
-the promotion and rollout gates required before GA publication.
+the macOS signing, notarization, and bundle verification requirements.
+
+### Planned next: Post-Quantum Cryptography (`v12.0.x` – `v12.1.0`)
+
+- **Vault at rest (`AES-256-GCM`):** Already CNSA 2.0 / quantum-resistant today.
+- **Transport / HNDL hardening (`v12.0.x`):** Audit and harden `go-libp2p` / Noise / QUIC federation handshakes alongside Go 1.26.12+ TLS 1.3 (`X25519MLKEM768`) so peer traffic gets hybrid ML-KEM protection.
+- **Application-layer signature agility (`app-v31`, latest by `v12.1.0`):** Add an explicit `sig_alg` field to agent identities and signed envelopes supporting **ML-DSA-87** (FIPS 204) and optional hybrid **P-384 + ML-DSA-87** (skipping a classical-only Ed25519 → P-384 detour), keeping historical Ed25519 blocks verifiable in place with zero chain reset.
 
 ## v11.26.8 release
 

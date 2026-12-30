@@ -152,6 +152,8 @@ scratchpad/
 !docs/reference/
 # Architecture diagram (rendered PNG embedded in ARCHITECTURE.md; .mmd source kept local/untracked)
 !docs/sage_architecture-17062026.png
+# CEREBRUM v12 dashboard screenshots embedded in README.md
+!docs/screen-*.png
 
 # Node.js (Playwright e2e tests)
 node_modules/
