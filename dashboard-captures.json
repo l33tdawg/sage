@@ -1,10 +1,10 @@
 {
   "synthetic": true,
-  "captured_at_utc": "2026-12-30T11:41:45.543Z",
+  "captured_at_utc": "2026-12-30T22:14:01.820Z",
   "fixture_version": "2027-01-01-v12",
   "fixed_time": "2027-01-01T09:00:00.000Z",
-  "version_from_source": "v12.0.0-rc.10",
-  "source_commit": "ac129fa3ef11e892ec4d0c64c65d44ae197768ae",
+  "version_from_source": "v12.0.0",
+  "source_commit": "91252d56226622b502b0aeb2d9809aa58b6c0260",
   "source_tracked_changes": [],
   "source_ui_assets_sha256": {
     "assets/brain.obj": "4fb06fc203c21086fd4767a29ab9565d2ae933a80c2796e0955b00f3a7c95f78",
@@ -16,7 +16,7 @@
     "js/agent-access.js": "01f2680b9df6cbdc9a0a41febb0f543cedc6ffbd2508e3cbbe8c0064c53f3af0",
     "js/agent-activity.js": "a655e2540b9dd4bc7fe8d3204e1a15d7e674bde1cf2a7724491a17201655ffec",
     "js/api.js": "c8a909b441f504f23f17ffd2caa4965dc6b38e35f4856153ca5ec9dda30978d6",
-    "js/app.js": "dadc825064f44f3d0ad7792c141c9b10222ad0c01462ced617fbeb5a7de53a8d",
+    "js/app.js": "e36646534978e508f757e85bb26616a19a5978af54a727481548bd2b3b546cc6",
     "js/appv23-linked-messages.js": "31abb564f89f9c8f4d2351e340fbbccdd77d037b8b02ae8bfd1dbbf529b44782",
     "js/appv23-policy.js": "bf9aef0c740e0cbe8f795404d7a7a5d93b4a3d1151900d2c8efd18000b42a82c",
     "js/bootstrap-shell.js": "b6d1e590e1c44b44a9d466dbf0b0d059d8ad7d472ad7c3adba29100cee8b45b5",
@@ -239,19 +239,19 @@
   "warnings": [
     {
       "page": "brain",
-      "warning": "[.WebGL-0x10400841a00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+      "warning": "[.WebGL-0x10c00842c00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
     },
     {
       "page": "brain",
-      "warning": "[.WebGL-0x10400841a00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+      "warning": "[.WebGL-0x10c00842c00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
     },
     {
       "page": "brain",
-      "warning": "[.WebGL-0x10400841a00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+      "warning": "[.WebGL-0x10c00842c00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
     },
     {
       "page": "brain",
-      "warning": "[.WebGL-0x10400841a00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
+      "warning": "[.WebGL-0x10c00842c00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
     }
   ],
   "unexpected_requests": [],
@@ -260,7 +260,7 @@
       "file": "screen-brain.png",
       "width": 1440,
       "height": 900,
-      "sha256": "3ff0245d1d2b182b6ba22c9e1e1f81233d76e08be8c4b148d94422de5d5ac5e8",
+      "sha256": "f9b166a0275014c557c461c60c90f00a01591c341045b5210f6acff46ba0bf90",
       "page": "/",
       "title": "CEREBRUM — Your SAGE Brain"
     },
@@ -268,7 +268,7 @@
       "file": "screen-explorer.png",
       "width": 1440,
       "height": 900,
-      "sha256": "99e5353406b69b512ad6ee298bba916e46775849b4789829750ad59bb573e189",
+      "sha256": "88ced78affd912c4f235decf8e29d372450b2e0a9110282280b9ffef5bb6788a",
       "page": "/explore",
       "title": "CEREBRUM — Your SAGE Brain"
     },
@@ -276,7 +276,7 @@
       "file": "screen-network.png",
       "width": 1440,
       "height": 900,
-      "sha256": "5a7d044e6cde292dc3bb4f475152cf95f6ed96e405a223b6f2d1239cf9dd2b7c",
+      "sha256": "9837b077771739ab0f08aa9d5c29321da08cce1833e87159bf059c4eccb5303b",
       "page": "/federation",
       "title": "CEREBRUM — Your SAGE Brain"
     },
@@ -284,7 +284,7 @@
       "file": "screen-config.png",
       "width": 1440,
       "height": 900,
-      "sha256": "f609f6dc63a543e10067d907af6b9174f8ea1bcfa818f51cf86ac625687221fd",
+      "sha256": "02a06d809c65a7f65a393db0a75a8d3e17ad484da23b0a7b8c702b11aee6c219",
       "page": "/settings",
       "title": "CEREBRUM — Your SAGE Brain"
     },
@@ -292,7 +292,7 @@
       "file": "screen-overview.png",
       "width": 1440,
       "height": 900,
-      "sha256": "3220731dbcd847bc884854f2dc109811fb5f9c6c6eb62b35534dd054eaded3fc",
+      "sha256": "9e74d60a5984fd823670c5cb17b424b609d162b1f2fe7a12303503ecc279b12a",
       "page": "/overview",
       "title": "CEREBRUM — Your SAGE Brain"
     }
