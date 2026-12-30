@@ -1,10 +1,10 @@
 {
   "synthetic": true,
-  "captured_at_utc": "2026-12-30T11:35:28.992Z",
+  "captured_at_utc": "2026-12-30T11:41:45.543Z",
   "fixture_version": "2027-01-01-v12",
   "fixed_time": "2027-01-01T09:00:00.000Z",
   "version_from_source": "v12.0.0-rc.10",
-  "source_commit": "e57d6e4fbf7fcf019bb0566e1706dcf963b5a363",
+  "source_commit": "ac129fa3ef11e892ec4d0c64c65d44ae197768ae",
   "source_tracked_changes": [],
   "source_ui_assets_sha256": {
     "assets/brain.obj": "4fb06fc203c21086fd4767a29ab9565d2ae933a80c2796e0955b00f3a7c95f78",
@@ -16,7 +16,7 @@
     "js/agent-access.js": "01f2680b9df6cbdc9a0a41febb0f543cedc6ffbd2508e3cbbe8c0064c53f3af0",
     "js/agent-activity.js": "a655e2540b9dd4bc7fe8d3204e1a15d7e674bde1cf2a7724491a17201655ffec",
     "js/api.js": "c8a909b441f504f23f17ffd2caa4965dc6b38e35f4856153ca5ec9dda30978d6",
-    "js/app.js": "01121d566f6b25bd73729979d7e9bb0cd978552bf668fd4cd396d33b9a8ea992",
+    "js/app.js": "dadc825064f44f3d0ad7792c141c9b10222ad0c01462ced617fbeb5a7de53a8d",
     "js/appv23-linked-messages.js": "31abb564f89f9c8f4d2351e340fbbccdd77d037b8b02ae8bfd1dbbf529b44782",
     "js/appv23-policy.js": "bf9aef0c740e0cbe8f795404d7a7a5d93b4a3d1151900d2c8efd18000b42a82c",
     "js/bootstrap-shell.js": "b6d1e590e1c44b44a9d466dbf0b0d059d8ad7d472ad7c3adba29100cee8b45b5",
@@ -239,19 +239,19 @@
   "warnings": [
     {
       "page": "brain",
-      "warning": "[.WebGL-0x13400841400]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+      "warning": "[.WebGL-0x10400841a00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
     },
     {
       "page": "brain",
-      "warning": "[.WebGL-0x13400841400]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+      "warning": "[.WebGL-0x10400841a00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
     },
     {
       "page": "brain",
-      "warning": "[.WebGL-0x13400841400]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+      "warning": "[.WebGL-0x10400841a00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
     },
     {
       "page": "brain",
-      "warning": "[.WebGL-0x13400841400]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
+      "warning": "[.WebGL-0x10400841a00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
     }
   ],
   "unexpected_requests": [],
@@ -284,7 +284,7 @@
       "file": "screen-config.png",
       "width": 1440,
       "height": 900,
-      "sha256": "b31b4b5915b14ac70b7842081d94bde83eaf01d0e29e09e7fcb197a4b2fd7bff",
+      "sha256": "f609f6dc63a543e10067d907af6b9174f8ea1bcfa818f51cf86ac625687221fd",
       "page": "/settings",
       "title": "CEREBRUM — Your SAGE Brain"
     },
