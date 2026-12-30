@@ -96,22 +96,25 @@
             <span class="traffic-dot dot-red" aria-hidden="true"></span>
             <span class="traffic-dot dot-yellow" aria-hidden="true"></span>
             <span class="traffic-dot dot-green" aria-hidden="true"></span>
-            <span class="mac-titlebar-label" id="showcase-title">SAGE · 3D Brain</span>
+            <span class="mac-titlebar-label" id="showcase-title">SAGE · Live walkthrough</span>
           </div>
           <div class="showcase-stage">
-            <img id="showcase-img" src="screen-brain.png" width="1440" height="900" alt="SAGE v12 native macOS window showing the obsidian 3D Brain, floating Memories and Agents switcher, and titlebar CPU and RAM telemetry">
+            <video id="showcase-video" src="assets/sage-v12-hero-demo.mp4" poster="screen-brain.png" width="1280" height="800" autoplay muted loop playsinline preload="metadata" aria-label="SAGE v12.0.0 native macOS desktop walkthrough showing the 3D Brain, Agents view, Cmd+K Spotlight, Memory Explorer, 3D Federation Globe, and Node Health"></video>
+            <img id="showcase-img" src="screen-brain.png" width="1440" height="900" hidden alt="SAGE v12 native macOS window showing the obsidian 3D Brain, floating Memories and Agents switcher, and titlebar CPU and RAM telemetry">
+            <button class="demo-toggle" id="showcase-play-toggle" type="button" aria-label="Pause walkthrough video">Pause</button>
           </div>
         </div>
 
         <div class="showcase-controls">
           <div class="segmented" role="group" aria-label="Product screens">
-            <button class="seg-btn" type="button" aria-pressed="true" data-shot="screen-brain.png" data-title="SAGE · 3D Brain" data-caption="Living 3D Brain with instant WebGL mode caching (Memories and Agents), live SSE firing, Cmd+K Spotlight, and live Go daemon CPU/RAM in the titlebar.">3D Brain</button>
+            <button class="seg-btn" type="button" aria-pressed="true" data-demo="true" data-title="SAGE · Live walkthrough" data-caption="25-second tour of SAGE v12.0.0: 3D Brain with live SSE firing, Agents view, Cmd+K Spotlight, 2-pane Memory Explorer, 3D Federation Globe, and Node Health.">Live demo</button>
+            <button class="seg-btn" type="button" aria-pressed="false" data-shot="screen-brain.png" data-title="SAGE · 3D Brain" data-caption="Living 3D Brain with instant WebGL mode caching (Memories and Agents), live SSE firing, Cmd+K Spotlight, and live Go daemon CPU/RAM in the titlebar.">3D Brain</button>
             <button class="seg-btn" type="button" aria-pressed="false" data-shot="screen-explorer.png" data-title="SAGE · Memory explorer" data-caption="Native 2-pane Memory Explorer with provenance, confidence, source and audit trails, recorded links, and collapsible time travel.">Memory Explorer</button>
             <button class="seg-btn" type="button" aria-pressed="false" data-shot="screen-network.png" data-title="SAGE · Federation" data-caption="Centered 3D Federation Globe for peering SAGE nodes with human-verified pairing and directional per-domain Read/Copy grants.">Federation Globe</button>
             <button class="seg-btn" type="button" aria-pressed="false" data-shot="screen-overview.png" data-title="SAGE · Node health" data-caption="Real-time chain health on app-v30, validator status, agent roster, and local embedder and reranker health.">Node Health</button>
             <button class="seg-btn" type="button" aria-pressed="false" data-shot="screen-config.png" data-title="SAGE · Settings" data-caption="Flush-rail native settings for managed local Ollama embeddings, local llama.cpp reranker, recall thresholds, vault security, and updates.">Settings</button>
           </div>
-          <p class="showcase-caption" id="showcase-caption">Living 3D Brain with instant WebGL mode caching (Memories and Agents), live SSE firing, Cmd+K Spotlight, and live Go daemon CPU/RAM in the titlebar.</p>
+          <p class="showcase-caption" id="showcase-caption">25-second tour of SAGE v12.0.0: 3D Brain with live SSE firing, Agents view, Cmd+K Spotlight, 2-pane Memory Explorer, 3D Federation Globe, and Node Health.</p>
         </div>
       </div>
     </div>
@@ -447,21 +450,59 @@ themeBtn?.addEventListener('click', () => {
   try { localStorage.setItem('sage-site-theme', next); } catch {}
 });
 
-// Interactive 5-view native window switcher
-const shotButtons = document.querySelectorAll('[data-shot]');
+// Interactive native window showcase (live demo loop + 5 static views)
+const shotButtons = document.querySelectorAll('[data-shot], [data-demo]');
 const shotImg = document.getElementById('showcase-img');
+const shotVideo = document.getElementById('showcase-video');
+const playToggle = document.getElementById('showcase-play-toggle');
 const shotTitle = document.getElementById('showcase-title');
 const shotCaption = document.getElementById('showcase-caption');
-for (const btn of shotButtons) {
-  btn.addEventListener('click', () => {
-    for (const other of shotButtons) other.setAttribute('aria-pressed', String(other === btn));
-    if (shotImg) {
+
+function syncPlayLabel() {
+  if (!playToggle || !shotVideo) return;
+  const paused = shotVideo.paused;
+  playToggle.textContent = paused ? 'Play' : 'Pause';
+  playToggle.setAttribute('aria-label', paused ? 'Play walkthrough video' : 'Pause walkthrough video');
+}
+
+function activateShowcase(btn, autoplayVideo = true) {
+  for (const other of shotButtons) other.setAttribute('aria-pressed', String(other === btn));
+  const isDemo = btn.dataset.demo === 'true';
+  if (shotVideo && shotImg) {
+    if (isDemo) {
+      shotImg.hidden = true;
+      shotVideo.hidden = false;
+      if (playToggle) playToggle.hidden = false;
+      if (autoplayVideo) shotVideo.play().catch(() => {});
+      syncPlayLabel();
+    } else {
+      shotVideo.pause();
+      shotVideo.hidden = true;
+      if (playToggle) playToggle.hidden = true;
       shotImg.src = btn.dataset.shot;
       shotImg.alt = btn.dataset.title + ' screen preview';
+      shotImg.hidden = false;
     }
-    if (shotTitle) shotTitle.textContent = btn.dataset.title;
-    if (shotCaption) shotCaption.textContent = btn.dataset.caption;
-  });
+  }
+  if (shotTitle) shotTitle.textContent = btn.dataset.title;
+  if (shotCaption) shotCaption.textContent = btn.dataset.caption;
+}
+
+for (const btn of shotButtons) {
+  btn.addEventListener('click', () => activateShowcase(btn, true));
+}
+playToggle?.addEventListener('click', () => {
+  if (!shotVideo) return;
+  if (shotVideo.paused) shotVideo.play().catch(() => {});
+  else shotVideo.pause();
+  syncPlayLabel();
+});
+shotVideo?.addEventListener('play', syncPlayLabel);
+shotVideo?.addEventListener('pause', syncPlayLabel);
+
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  const staticBrain = document.querySelector('[data-shot="screen-brain.png"]');
+  if (staticBrain) activateShowcase(staticBrain, false);
 }
 
 // Developer code tabs
