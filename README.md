@@ -301,6 +301,16 @@ See the [MCP task/inbox reference](docs/reference/mcp-tools.md) and
 [message/reply lifecycle](docs/reference/concepts/message-reply-lifecycle.md)
 for exact fields, recovery, and authorization rules.
 
+### Post-Quantum Cryptography Roadmap (`v12.0.x` – `v12.1.0`)
+
+Following the December 2026 U.S. government post-quantum cryptography guidance
+(NSA/CISA/NIST/ONCD) and CNSA 2.0, SAGE is prioritizing post-quantum hardening
+within the `v12.0.x` series and **no later than `v12.1.0`**:
+
+1. **Vault encryption at rest (shipped):** Optional `AES-256-GCM` vault encryption is already CNSA 2.0 / quantum-resistant today.
+2. **Federation P2P transport (HNDL protection first):** SAGE builds on Go 1.26.12+ (`crypto/tls` defaults to hybrid `X25519MLKEM768` on TLS 1.3); we are auditing and hardening the `go-libp2p` / Noise / QUIC federation layer so peer traffic gets hybrid ML-KEM key exchange against harvest-now-decrypt-later attacks.
+3. **Application-layer signature agility (`app-v31`, no later than `v12.1.0`):** Rather than a two-step classical detour to bare P-384, we will add an explicit `sig_alg` field to agent identities and signed envelopes supporting **ML-DSA-87** (FIPS 204) and optional hybrid **P-384 + ML-DSA-87**, keeping historical Ed25519 blocks verifiable in place with zero chain reset.
+
 ---
 
 ## CEREBRUM Dashboard
