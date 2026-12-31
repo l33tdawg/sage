@@ -117,7 +117,7 @@ const html = window.html;
 // `go build` dev binary where main.version is "dev"). Keep in sync with the
 // release being built; stamped release builds override this via the live
 // /health read below.
-const SAGE_VERSION = 'v12.0.0';
+const SAGE_VERSION = 'v12.0.1';
 
 // Promise-based, themed replacement for the browser's blocking confirmation API.
 // Requests are immutable and serialized so independent actions cannot replace
@@ -9180,10 +9180,17 @@ function HealthBar({ paused, onVersion }) {
     useEffect(() => {
         mounted.current = true;
         loadHealth();
-        const interval = setInterval(loadHealth, 15000);
+        const interval = setInterval(() => {
+            if (!document.hidden) loadHealth();
+        }, 5000);
+        const onVisibility = () => {
+            if (!document.hidden) loadHealth();
+        };
+        document.addEventListener('visibilitychange', onVisibility);
         return () => {
             mounted.current = false;
             clearInterval(interval);
+            document.removeEventListener('visibilitychange', onVisibility);
             publishProcessTelemetry(null);
         };
     }, []);
@@ -17105,6 +17112,7 @@ function OverviewPage({ sse }) {
             if (!alive) return;
             if (rHealth.status === 'fulfilled' && rHealth.value && accept(rHealth.value)) {
                 const hv = rHealth.value;
+                if (hv.process) publishProcessTelemetry(hv.process);
                 uptimeRef.current = { base: parseUptimeSec(hv.uptime || ''), at: Date.now() };
                 const ch = hv.chain;
                 if (ch) {

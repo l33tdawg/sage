@@ -34,6 +34,25 @@ func TestCPUSamplerComputesDeltaAndDebouncesRapidPolls(t *testing.T) {
 	assert.Nil(t, sampler.sample(boot.Add(14*time.Second), 0, false, boot))
 }
 
+func TestCPUSamplerRecoversAfterStartupSpike(t *testing.T) {
+	var sampler cpuSampler
+	boot := time.Unix(1_700_000_000, 0)
+
+	// Cold-boot burst: 7.6s of CPU time across 5s wall -> ~152% (clamped to NumCPU*100 on small runners).
+	pBoot := sampler.sample(boot.Add(5*time.Second), 7600*time.Millisecond, true, boot)
+	require.NotNil(t, pBoot)
+	assert.GreaterOrEqual(t, *pBoot, 90.0)
+
+	// Daemon cools down to ~2% CPU (20ms/s) over subsequent 1s ticks.
+	p1 := sampler.sample(boot.Add(6*time.Second), 7620*time.Millisecond, true, boot)
+	require.NotNil(t, p1)
+	assert.InDelta(t, 2.0, *p1, 0.1)
+
+	p2 := sampler.sample(boot.Add(7*time.Second), 7640*time.Millisecond, true, boot)
+	require.NotNil(t, p2)
+	assert.InDelta(t, 2.0, *p2, 0.1)
+}
+
 func TestSampleProcessStatsReportsPositiveMemoryAndGoroutines(t *testing.T) {
 	stats := sampleProcessStats()
 	assert.Greater(t, stats.MemoryBytes, uint64(0))
@@ -44,7 +63,7 @@ func TestSampleProcessStatsReportsPositiveMemoryAndGoroutines(t *testing.T) {
 
 func TestHandleHealthGatesProcessStatsBehindReadAuthority(t *testing.T) {
 	h, _ := newTestHandler(t)
-	h.Version = "12.0.0"
+	h.Version = "12.0.1"
 
 	// Encrypted node with no authenticated operator session: omit process stats.
 	h.Encrypted.Store(true)
@@ -54,6 +73,7 @@ func TestHandleHealthGatesProcessStatsBehindReadAuthority(t *testing.T) {
 	recUnauth := httptest.NewRecorder()
 	h.handleHealth(recUnauth, reqUnauth)
 	require.Equal(t, http.StatusOK, recUnauth.Code)
+	assert.Equal(t, "no-store", recUnauth.Header().Get("Cache-Control"))
 	var bodyUnauth map[string]any
 	require.NoError(t, json.Unmarshal(recUnauth.Body.Bytes(), &bodyUnauth))
 	_, hasProcessUnauth := bodyUnauth["process"]
@@ -67,6 +87,7 @@ func TestHandleHealthGatesProcessStatsBehindReadAuthority(t *testing.T) {
 	recAuth := httptest.NewRecorder()
 	h.handleHealth(recAuth, reqAuth)
 	require.Equal(t, http.StatusOK, recAuth.Code)
+	assert.Equal(t, "no-store", recAuth.Header().Get("Cache-Control"))
 	var bodyAuth map[string]any
 	require.NoError(t, json.Unmarshal(recAuth.Body.Bytes(), &bodyAuth))
 	proc, ok := bodyAuth["process"].(map[string]any)

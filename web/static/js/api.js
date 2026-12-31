@@ -156,7 +156,7 @@ export async function deprecateMemoryAdoption({ projectionRevision, expectedCoun
 }
 
 export async function fetchHealth() {
-    const res = await fetch(`${API_BASE}/v1/dashboard/health`);
+    const res = await fetch(`${API_BASE}/v1/dashboard/health`, { cache: 'no-store' });
     if (!res.ok) throw new Error('dashboard health is temporarily unavailable');
     return res.json();
 }
