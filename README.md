@@ -1,6 +1,6 @@
 # (S)AGE — Sovereign Agent Governed Experience
 
-![SAGE: governed memory for AI agents, with a lavender neural brain](docs/brand/sage-twitter-cover.png)
+![SAGE v12.0.0: governed memory for AI agents, featuring the SAGE constellation emblem, wordmark, and native macOS 3D Brain](docs/brand/sage-v12-readme-banner.png)
 
 **Memory your agents can be held to.**
 
