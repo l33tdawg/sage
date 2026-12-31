@@ -631,13 +631,48 @@ test('v12.0 Mac betas use only the verified GitHub path, never the registry chai
     }
   }
   for (const id of ['publish-docker-version', 'publish-github-release']) {
-    assert.match(job(id), /if: needs\.release-metadata\.outputs\.mac_beta_only == 'false'/);
+    assert.match(job(id), /needs\.release-metadata\.outputs\.mac_beta_only == 'false'/);
   }
   assertNeeds('publish-mac-beta', ['verify-staged-macos-release', 'release-metadata']);
+  assert.match(job('publish-mac-beta'), /always\(\) && !cancelled\(\)/);
+  assert.match(job('publish-mac-beta'), /needs\.verify-staged-macos-release\.result == 'success'/);
+  assert.match(job('publish-mac-beta'), /needs\.release-metadata\.result == 'success'/);
+  assert.match(job('publish-mac-beta'), /needs\.stage-github-release\.result == 'success'/);
   assert.match(job('publish-mac-beta'), /mac_beta_only == 'true'/);
   assert.match(job('publish-mac-beta'), /prerelease == 'true'/);
   assert.match(job('publish-mac-beta'), /native_shell_release_class == 'production-promoted'/);
-  assert.doesNotMatch(job('publish-mac-beta'), /always\(|packages: write|id-token: write/);
+  assert.doesNotMatch(job('publish-mac-beta'), /packages: write|id-token: write/);
+});
+
+test('publication chain guards against transitive skipped ancestors from mutually exclusive macOS jobs', () => {
+  // publication-gate intentionally has mutually exclusive macOS ancestors
+  // (macos-dmg is skipped on v12+, native-shell-production-release is skipped
+  // on v11). In GitHub Actions, a downstream job without an explicit status
+  // function inherits implicit success(), which evaluates false when any
+  // transitive ancestor was skipped. Every publication job must therefore opt
+  // out of implicit success() with always() && !cancelled() while still
+  // strictly requiring every direct dependency to have result == 'success'.
+  const chain = [
+    ['stage-github-release', ['publication-gate', 'release-metadata']],
+    ['verify-staged-macos-release', ['stage-github-release', 'release-metadata']],
+    ['publish-mac-beta', ['verify-staged-macos-release', 'release-metadata', 'stage-github-release']],
+    ['publish-docker-version', ['verify-staged-macos-release', 'release-metadata']],
+    ['publish-mcp', ['publish-docker-version', 'release-metadata']],
+    ['publish-pypi', ['publish-mcp', 'release-metadata']],
+    ['publish-docker-latest', ['publish-pypi', 'release-metadata']],
+    ['publish-github-release', ['publish-docker-latest', 'verify-staged-macos-release', 'release-metadata']],
+  ];
+  for (const [id, deps] of chain) {
+    const body = job(id);
+    assert.match(body, /always\(\) && !cancelled\(\)/, `${id} must override implicit success()`);
+    for (const dep of deps) {
+      assert.match(
+        body,
+        new RegExp(`needs\\.${dep}\\.result == 'success'`),
+        `${id} must strictly require ${dep} to succeed`,
+      );
+    }
+  }
 });
 
 test('wheel smoke installs declared runtime dependencies and verifies durable message receipts', () => {
