@@ -172,12 +172,14 @@ func TestReleasePreflightFenceBeforeStopWorkersPreventsRWMutexDeadlock(t *testin
 	}
 
 	// Simulate CometBFT Commit() queuing on the write lock behind the preflight RLock.
+	var committedHeight int64
 	commitStarted := make(chan struct{})
 	commitDone := make(chan struct{})
 	go func() {
 		defer close(commitDone)
 		close(commitStarted)
 		runtimeViewMu.Lock()
+		committedHeight = 1
 		runtimeViewMu.Unlock()
 	}()
 	<-commitStarted
@@ -187,12 +189,14 @@ func TestReleasePreflightFenceBeforeStopWorkersPreventsRWMutexDeadlock(t *testin
 
 	// Simulate background workers (voter.Run / cleanup worker) calling RLock().
 	var backgroundWG sync.WaitGroup
+	var observedHeight atomic.Int64
 	backgroundWG.Add(1)
 	workerStarted := make(chan struct{})
 	go func() {
 		defer backgroundWG.Done()
 		close(workerStarted)
 		runtimeViewMu.RLock()
+		observedHeight.Store(committedHeight)
 		runtimeViewMu.RUnlock()
 	}()
 	<-workerStarted
@@ -226,6 +230,9 @@ func TestReleasePreflightFenceBeforeStopWorkersPreventsRWMutexDeadlock(t *testin
 	case <-commitDone:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Commit() writer did not complete after preflight fence release")
+	}
+	if observedHeight.Load() != 1 {
+		t.Fatalf("worker observed committedHeight = %d, want 1", observedHeight.Load())
 	}
 
 	// Calling releasePreflightFenceForDrain a second time (e.g. after select race
