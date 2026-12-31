@@ -1,4 +1,4 @@
-<!-- Reconciled through SAGE v12.0.1. Cite file:line when behavior is non-obvious. -->
+<!-- Reconciled through SAGE v12.0.2. Cite file:line when behavior is non-obvious. -->
 
 [Local Secrets and credential checks](secrets.md): share only opaque references. Neither REST nor MCP can resolve them.
 
@@ -3718,7 +3718,7 @@ Status semantics:
   during embedding repair. The worker checks again after migration, including
   partial runs. A failed recount leaves the previous snapshot in place until
   the next successful check. Probing readiness does not rescan the store
-  (see `bindEmbeddingSpaceHealth` in `cmd/sage-gui/node.go:4092` and
+  (see `bindEmbeddingSpaceHealth` in `cmd/sage-gui/node.go:4111` and
   `embeddingRepairCounts` in `web/embeddings_handler.go:487`).
 - `ready` → **HTTP 200**: everything healthy. A hash (non-semantic) provider is
   `ready` — non-semantic is a capability, not a fault. An embedder not yet probed is
@@ -3750,7 +3750,7 @@ The node checks the embedder at startup and about every 30 seconds. If a
 probe failed while SAGE was starting its local Ollama runtime, the node
 checks again when that runtime starts. Only a successful probe clears the
 embedder failure. Other readiness checks still apply (see
-`startEmbedderWatchdog` in `cmd/sage-gui/node.go:3932`).
+`startEmbedderWatchdog` in `cmd/sage-gui/node.go:3951`).
 
 ---
 

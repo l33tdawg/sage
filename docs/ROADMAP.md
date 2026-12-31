@@ -1,7 +1,7 @@
 # SAGE Roadmap
 
-**Status (December 31, 2026):** **v12.0.1 is the current release.**
-Signed and notarized Apple Silicon macOS desktop bundles (`SAGE-v12.0.0-macOS-arm64.dmg`)
+**Status (December 31, 2026):** **v12.0.2 is the current release.**
+Signed and notarized Apple Silicon macOS desktop bundles (`SAGE-v12.0.2-macOS-arm64.dmg`)
 ship alongside Windows, Linux, Docker, Python SDK, and MCP Registry releases.
 App-v30 is the automatic upgrade ceiling after native arm64, native amd64, mixed-architecture,
 real-process fault, replay, restart, and exact-state state-sync evidence
@@ -168,7 +168,7 @@ upgrade in place across all future releases. Routine personal-node upgrades
 remain automatic; the exceptional legacy-lineage repair is deliberately an
 explicit, reviewed operator ceremony rather than a silent mutation.
 
-## v12.0.1 release
+## v12.0.2 release
 
 General availability release building on v11.26.10 with the native signed/notarized
 macOS Sequoia desktop app (Tauri 2, overlay titlebar, living 3D Brain with

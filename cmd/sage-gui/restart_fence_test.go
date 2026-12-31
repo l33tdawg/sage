@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type fakeDrainPreparer struct {
@@ -139,5 +141,97 @@ func TestVerifyPreparedRestartFallbackRequiresExactPinnedIdentity(t *testing.T) 
 	preserver.err = errors.New("tampered")
 	if _, err := verifyPreparedRestartFallback(preserver, request); err == nil {
 		t.Fatal("failed recovery verification was accepted")
+	}
+}
+
+// TestReleasePreflightFenceBeforeStopWorkersPreventsRWMutexDeadlock reproduces
+// the 3-way Go sync.RWMutex deadlock observed during v12.0.0 -> v12.0.1
+// coordinated update restarts:
+//   1. main.runServe held the preflight snapshot read fence (runtimeViewMu.RLock).
+//   2. CometBFT entered Commit() and blocked waiting for runtimeViewMu.Lock().
+//   3. Background workers (voter.Run, RunCanonicalCleanupWorker) inside
+//      backgroundWG called runtimeViewMu.RLock() and blocked behind the queued
+//      writer.
+//   4. Calling stopWorkers() (backgroundWG.Wait()) before releasing the
+//      preflight read fence deadlocked permanently.
+//
+// Releasing the preflight fence via releasePreflightFenceForDrain before
+// draining listeners and joining backgroundWG must preserve the
+// versionTransitionRestart flag while unblocking both Commit() and the workers.
+func TestReleasePreflightFenceBeforeStopWorkersPreventsRWMutexDeadlock(t *testing.T) {
+	var runtimeViewMu sync.RWMutex
+	runtimeViewMu.RLock()
+
+	var releaseCalls atomic.Int32
+	prepared := preparedRestartRequest{
+		release: func() {
+			if releaseCalls.Add(1) == 1 {
+				runtimeViewMu.RUnlock()
+			}
+		},
+	}
+
+	// Simulate CometBFT Commit() queuing on the write lock behind the preflight RLock.
+	commitStarted := make(chan struct{})
+	commitDone := make(chan struct{})
+	go func() {
+		defer close(commitDone)
+		close(commitStarted)
+		runtimeViewMu.Lock()
+		runtimeViewMu.Unlock()
+	}()
+	<-commitStarted
+	// Give the writer goroutine a moment to enter Lock() so subsequent RLock()
+	// callers queue behind it, matching the production deadlock condition.
+	time.Sleep(15 * time.Millisecond)
+
+	// Simulate background workers (voter.Run / cleanup worker) calling RLock().
+	var backgroundWG sync.WaitGroup
+	backgroundWG.Add(1)
+	workerStarted := make(chan struct{})
+	go func() {
+		defer backgroundWG.Done()
+		close(workerStarted)
+		runtimeViewMu.RLock()
+		runtimeViewMu.RUnlock()
+	}()
+	<-workerStarted
+
+	var fenceRelease func()
+	versionTransition := false
+	releasePreflightFenceForDrain(true, &prepared, &fenceRelease, &versionTransition)
+
+	if !versionTransition {
+		t.Fatal("versionTransition must stay true so StopChain + final-pre-restart snapshot still execute")
+	}
+	if fenceRelease != nil || prepared.release != nil {
+		t.Fatal("preflight fence release callback was not cleared after release")
+	}
+	if releaseCalls.Load() != 1 {
+		t.Fatalf("preflight fence released %d times, want 1", releaseCalls.Load())
+	}
+
+	workersJoined := make(chan struct{})
+	go func() {
+		backgroundWG.Wait()
+		close(workersJoined)
+	}()
+
+	select {
+	case <-workersJoined:
+	case <-time.After(2 * time.Second):
+		t.Fatal("backgroundWG.Wait() deadlocked waiting for worker RLock behind Commit() writer")
+	}
+	select {
+	case <-commitDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Commit() writer did not complete after preflight fence release")
+	}
+
+	// Calling releasePreflightFenceForDrain a second time (e.g. after select race
+	// adoption) must be idempotent and keep versionTransition true.
+	releasePreflightFenceForDrain(true, &prepared, &fenceRelease, &versionTransition)
+	if !versionTransition || releaseCalls.Load() != 1 {
+		t.Fatalf("idempotent second call mutated state: versionTransition=%v releaseCalls=%d", versionTransition, releaseCalls.Load())
 	}
 }
