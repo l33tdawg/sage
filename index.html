@@ -20,7 +20,7 @@
 <meta property="og:url" content="https://l33tdawg.github.io/sage/">
 <meta property="og:title" content="SAGE v12 | Memory your agents can be held to.">
 <meta property="og:description" content="Signed, governed, local-first memory and messaging for Claude, Codex, and every MCP agent. Native macOS app, 3D Brain, Apache 2.0.">
-<meta property="og:image" content="https://l33tdawg.github.io/sage/assets/og-sage-home-20270101.jpg">
+<meta property="og:image" content="https://l33tdawg.github.io/sage/assets/og-sage-home-v12.jpg">
 <meta property="og:image:type" content="image/jpeg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -28,7 +28,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="SAGE v12 | Memory your agents can be held to.">
 <meta name="twitter:description" content="Signed, governed, local-first memory and messaging for Claude, Codex, and every MCP agent. Native macOS app, 3D Brain, Apache 2.0.">
-<meta name="twitter:image" content="https://l33tdawg.github.io/sage/assets/og-sage-home-20270101.jpg">
+<meta name="twitter:image" content="https://l33tdawg.github.io/sage/assets/og-sage-home-v12.jpg">
 <meta name="twitter:image:alt" content="SAGE v12 native macOS desktop app showing the obsidian 3D Brain and titlebar telemetry">
 <link rel="stylesheet" href="styles.css">
 <script>
@@ -44,18 +44,18 @@
 <header class="site-header">
   <div class="container header-inner">
     <a class="brand-link" href="./" aria-label="SAGE home">
-      <span class="brand-mark" aria-hidden="true">S</span>
-      <span>SAGE</span>
+      <img class="brand-icon" src="assets/sage-logo-mark.svg" width="30" height="30" alt="" aria-hidden="true">
+      <img class="brand-wordmark" src="assets/sage-wordmark.svg" width="76" height="16" alt="SAGE">
     </a>
     <nav class="site-nav" aria-label="Primary">
+      <a href="#architecture">Architecture</a>
       <a href="#features">Capabilities</a>
       <a href="#why-sage">Why SAGE</a>
       <a href="connect.html">Connect</a>
-      <a href="#developers">Developers</a>
       <a href="#research">Research</a>
     </nav>
     <div class="header-actions">
-      <button class="theme-btn" id="theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle light or dark theme">
+      <button class="theme-btn" id="theme-toggle" type="button" aria-label="Toggle light or dark theme" title="Toggle light or dark theme">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/>
         </svg>
@@ -68,15 +68,16 @@
 
 <main id="main" tabindex="-1">
 
-  <!-- 1. Hero + Immediate Native macOS Window Showcase -->
+  <!-- 1. Hero + Edge-Lit Native macOS Window Showcase -->
   <section class="hero">
     <div class="container">
-      <div class="eyebrow-pill">
+      <a class="eyebrow-pill" href="https://github.com/l33tdawg/sage/releases/tag/v12.0.0" target="_blank" rel="noopener">
         <span class="eyebrow-dot" aria-hidden="true"></span>
-        <span>SAGE <strong data-sage-version>v12.0.0</strong> &middot; Native for macOS &middot; Apache 2.0</span>
-      </div>
+        <span>SAGE <strong data-sage-version>v12.0.0</strong> &middot; Native macOS &middot; Apache 2.0</span>
+        <span class="eyebrow-arrow" aria-hidden="true">&rarr;</span>
+      </a>
       <h1>Memory your agents can be held to.</h1>
-      <p class="hero-sub">Signed, governed, local-first memory and messaging for Claude Code, Codex, Cursor, and every MCP agent. Now wrapped in a signed, notarized native macOS desktop app.</p>
+      <p class="hero-sub">Signed, governed, local-first memory and messaging for Claude Code, Codex, Cursor, and every MCP agent &mdash; now wrapped in a 128&nbsp;MiB notarized native macOS app.</p>
       <div class="hero-ctas">
         <a class="btn btn-primary" href="https://github.com/l33tdawg/sage/releases/latest/download/SAGE-macOS-arm64.dmg">Download for Mac (Apple Silicon)</a>
         <a class="btn btn-secondary" href="#download">All platforms &amp; v11 upgrade</a>
@@ -87,21 +88,23 @@
         <span class="meta-sep" aria-hidden="true">&middot;</span>
         <span>Windows, Linux, Docker &amp; Python SDK</span>
         <span class="meta-sep" aria-hidden="true">&middot;</span>
-        <span>Zero cloud account required</span>
+        <span>Zero cloud account</span>
       </div>
 
       <div class="showcase">
-        <div class="mac-window">
-          <div class="mac-titlebar">
-            <span class="traffic-dot dot-red" aria-hidden="true"></span>
-            <span class="traffic-dot dot-yellow" aria-hidden="true"></span>
-            <span class="traffic-dot dot-green" aria-hidden="true"></span>
-            <span class="mac-titlebar-label" id="showcase-title">SAGE · Live walkthrough</span>
-          </div>
-          <div class="showcase-stage">
-            <video id="showcase-video" src="assets/sage-v12-hero-demo.mp4" poster="screen-brain.png" width="1280" height="800" autoplay muted loop playsinline preload="metadata" aria-label="SAGE v12.0.0 native macOS desktop walkthrough showing the 3D Brain, Agents view, Cmd+K Spotlight, Memory Explorer, 3D Federation Globe, and Node Health"></video>
-            <img id="showcase-img" src="screen-brain.png" width="1440" height="900" hidden alt="SAGE v12 native macOS window showing the obsidian 3D Brain, floating Memories and Agents switcher, and titlebar CPU and RAM telemetry">
-            <button class="demo-toggle" id="showcase-play-toggle" type="button" aria-label="Pause walkthrough video">Pause</button>
+        <div class="showcase-aura">
+          <div class="mac-window">
+            <div class="mac-titlebar">
+              <span class="traffic-dot dot-red" aria-hidden="true"></span>
+              <span class="traffic-dot dot-yellow" aria-hidden="true"></span>
+              <span class="traffic-dot dot-green" aria-hidden="true"></span>
+              <span class="mac-titlebar-label" id="showcase-title">SAGE · Live walkthrough</span>
+            </div>
+            <div class="showcase-stage">
+              <video id="showcase-video" src="assets/sage-v12-hero-demo.mp4" poster="screen-brain.png" width="1280" height="800" autoplay muted loop playsinline preload="metadata" aria-label="SAGE v12.0.0 native macOS desktop walkthrough showing the 3D Brain, Agents view, Cmd+K Spotlight, Memory Explorer, 3D Federation Globe, and Node Health"></video>
+              <img id="showcase-img" src="screen-brain.png" width="1440" height="900" hidden alt="SAGE v12 native macOS window showing the obsidian 3D Brain, floating Memories and Agents switcher, and titlebar CPU and RAM telemetry">
+              <button class="demo-toggle" id="showcase-play-toggle" type="button" aria-label="Pause walkthrough video">Pause</button>
+            </div>
           </div>
         </div>
 
@@ -109,7 +112,7 @@
           <div class="segmented" role="group" aria-label="Product screens">
             <button class="seg-btn" type="button" aria-pressed="true" data-demo="true" data-title="SAGE · Live walkthrough" data-caption="25-second tour of SAGE v12.0.0: 3D Brain with live SSE firing, Agents view, Cmd+K Spotlight, 2-pane Memory Explorer, 3D Federation Globe, and Node Health.">Live demo</button>
             <button class="seg-btn" type="button" aria-pressed="false" data-shot="screen-brain.png" data-title="SAGE · 3D Brain" data-caption="Living 3D Brain with instant WebGL mode caching (Memories and Agents), live SSE firing, Cmd+K Spotlight, and live Go daemon CPU/RAM in the titlebar.">3D Brain</button>
-            <button class="seg-btn" type="button" aria-pressed="false" data-shot="screen-explorer.png" data-title="SAGE · Memory explorer" data-caption="Native 2-pane Memory Explorer with provenance, confidence, source and audit trails, recorded links, and collapsible time travel.">Memory Explorer</button>
+            <button class="seg-btn" type="button" aria-pressed="false" data-shot="screen-explorer.png" data-title="SAGE · Memory explorer" data-caption="Obsidian Sequoia Memory Explorer with 3D/2D graph, provenance, confidence, source and audit trails, recorded links, and collapsible time travel.">Memory Explorer</button>
             <button class="seg-btn" type="button" aria-pressed="false" data-shot="screen-network.png" data-title="SAGE · Federation" data-caption="Centered 3D Federation Globe for peering SAGE nodes with human-verified pairing and directional per-domain Read/Copy grants.">Federation Globe</button>
             <button class="seg-btn" type="button" aria-pressed="false" data-shot="screen-overview.png" data-title="SAGE · Node health" data-caption="Real-time chain health on app-v30, validator status, agent roster, and local embedder and reranker health.">Node Health</button>
             <button class="seg-btn" type="button" aria-pressed="false" data-shot="screen-config.png" data-title="SAGE · Settings" data-caption="Flush-rail native settings for managed local Ollama embeddings, local llama.cpp reranker, recall thresholds, vault security, and updates.">Settings</button>
@@ -117,16 +120,201 @@
           <p class="showcase-caption" id="showcase-caption">25-second tour of SAGE v12.0.0: 3D Brain with live SSE firing, Agents view, Cmd+K Spotlight, 2-pane Memory Explorer, 3D Federation Globe, and Node Health.</p>
         </div>
       </div>
+
+      <div class="telemetry-strip" aria-label="Key SAGE v12 metrics">
+        <div class="telemetry-cell">
+          <div class="telemetry-val">~128 <span class="telemetry-unit">MiB RSS</span></div>
+          <div class="telemetry-label">Tauri 2 shell (vs ~358 MiB Electron 43)</div>
+        </div>
+        <div class="telemetry-cell">
+          <div class="telemetry-val">0 <span class="telemetry-unit">RESETS</span></div>
+          <div class="telemetry-label">In-place app-v30 upgrade from v11</div>
+        </div>
+        <div class="telemetry-cell">
+          <div class="telemetry-val">94.6% <span class="telemetry-unit">R@10</span></div>
+          <div class="telemetry-label">LongMemEval-S retrieval benchmark</div>
+        </div>
+        <div class="telemetry-cell">
+          <div class="telemetry-val"><strong id="download-count" data-count="32030" data-updated-at="2026-12-31T02:32:10.714Z">32,030</strong> <span class="telemetry-unit">PULLS</span></div>
+          <div class="telemetry-label"><span id="download-status">Last known count &middot; Dec 31, 2026, 02:32 UTC</span></div>
+        </div>
+      </div>
     </div>
   </section>
 
-  <!-- 2. Download & Upgrade Platform Matrix -->
+  <!-- 2. 01 // Cryptographic Memory Pipeline -->
+  <section class="band band-subtle" id="architecture">
+    <div class="container">
+      <div class="band-head" id="trust">
+        <p class="band-eyebrow">01 // Architecture</p>
+        <h2>Memory treated like a ledger, not a scratchpad.</h2>
+        <p>A memory in SAGE is a signed claim with an author, a lifecycle, and an access boundary. Consensus governs admission and provenance; it does not replace human judgment on factual truth.</p>
+      </div>
+
+      <div class="pipeline" role="list" aria-label="Memory lifecycle pipeline">
+        <article class="pipe-node" role="listitem">
+          <div class="pipe-top"><span>STAGE 01</span><span class="pipe-badge">Sign</span></div>
+          <h3>Agent Proposes</h3>
+          <p>Claude Code, Codex, Cursor, or your Python agent signs each claim with its own Ed25519 identity key before submission.</p>
+          <div class="pipe-meta">ed25519 · agent_id · domain</div>
+        </article>
+
+        <article class="pipe-node" role="listitem">
+          <div class="pipe-top"><span>STAGE 02</span><span class="pipe-badge">Govern</span></div>
+          <h3>Consensus Admits</h3>
+          <p>CometBFT <code>app-v30</code> validates clearance, records corroborations or challenges, and commits an immutable provenance trail.</p>
+          <div class="pipe-meta">app-v30 · corroborate · decay</div>
+        </article>
+
+        <article class="pipe-node" role="listitem">
+          <div class="pipe-top"><span>STAGE 03</span><span class="pipe-badge">Encrypt</span></div>
+          <h3>Local Vault Stores</h3>
+          <p>Persisted locally on BadgerDB + SQLite under <code>~/.sage/</code> with optional AES-256-GCM encryption at rest and zero cloud dependency.</p>
+          <div class="pipe-meta">AES-256-GCM · ~/.sage/</div>
+        </article>
+
+        <article class="pipe-node" role="listitem">
+          <div class="pipe-top"><span>STAGE 04</span><span class="pipe-badge">Recall</span></div>
+          <h3>Scoped Retrieval</h3>
+          <p>Hybrid BM25 + local Ollama embeddings + local cross-encoder reranking filtered strictly by each caller's clearance and domain grants.</p>
+          <div class="pipe-meta">RBAC · nomic · bge-reranker</div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. 02 // Asymmetric Flagship Bento Grid -->
+  <section class="band" id="features">
+    <div class="container">
+      <div class="band-head" id="network">
+        <p class="band-eyebrow">02 // Capabilities &amp; Craft</p>
+        <h2>Engineered for speed, containment, and zero broken upgrades.</h2>
+        <p>Every architectural call in v12 is measured, auditable, and committed in the repository.</p>
+      </div>
+
+      <div class="bento-v12">
+        <!-- Wide 7-col: Tauri 2 vs Electron Benchmark -->
+        <article class="bento-card span-7">
+          <span class="bento-kicker">Shell Benchmark ADR</span>
+          <h3>Why Tauri 2 beat Electron 43</h3>
+          <p>Before writing desktop code, we benchmarked Wails v2, Electron 43, and Tauri 2 on macOS. Tauri 2 runs in a single native WebKit process at roughly one-third the memory footprint.</p>
+          <div class="rss-widget" aria-label="Memory footprint comparison">
+            <div class="rss-row">
+              <div class="rss-head">
+                <span class="rss-name">Tauri 2 (SAGE v12) <span class="rss-pill">-64% RAM</span></span>
+                <span class="rss-num">~128 MiB &middot; 1 process</span>
+              </div>
+              <div class="rss-track"><div class="rss-fill rss-fill-tauri"></div></div>
+            </div>
+            <div class="rss-row">
+              <div class="rss-head">
+                <span class="rss-name">Electron 43 baseline</span>
+                <span class="rss-num">~358 MiB &middot; 4 processes</span>
+              </div>
+              <div class="rss-track"><div class="rss-fill rss-fill-electron"></div></div>
+            </div>
+            <div class="rss-foot">
+              <span>Wails v2 failed to link on current macOS</span>
+              <a href="https://github.com/l33tdawg/sage/blob/main/docs/desktop-shell-decision.md" target="_blank" rel="noopener">Read benchmark ADR &rarr;</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- 5-col: Untrusted WebView Security -->
+        <article class="bento-card span-5">
+          <span class="bento-kicker">Zero-Trust Shell</span>
+          <h3>Treating our own WebView as untrusted</h3>
+          <p>Even though we ship the UI, the macOS shell confines the renderer as hostile by default.</p>
+          <ul class="sec-list">
+            <li><span class="sec-check" aria-hidden="true">OK</span><span><strong>Deny-by-default capabilities</strong> with devtools &amp; privileged invokes stripped</span></li>
+            <li><span class="sec-check" aria-hidden="true">OK</span><span><strong>Authenticated loopback origin lock</strong> + strict CSP &amp; zero plaintext in SSE</span></li>
+            <li><span class="sec-check" aria-hidden="true">OK</span><span><strong>Private single-instance IPC</strong> replacing <code>zbus</code> (<code>RUSTSEC-2026-0724</code> removed)</span></li>
+          </ul>
+        </article>
+
+        <!-- 5-col: Zero-Reset Upgrade & Self-Healing MCP -->
+        <article class="bento-card span-5">
+          <span class="bento-kicker">In-Place Upgrade</span>
+          <h3>Zero chain reset &amp; self-healing MCP paths</h3>
+          <p>Drag v12 into Applications and launch. Existing <code>app-v30</code> data opens in place, and first boot auto-repairs legacy v11 macOS binary paths across your AI clients.</p>
+          <div class="diff-box" aria-label="Automatic macOS MCP binary path migration">
+            <span class="diff-del">- SAGE.app/Contents/MacOS/sage-gui</span>
+            <span class="diff-add">+ SAGE.app/Contents/Resources/binaries/sage-gui</span>
+          </div>
+          <div class="client-chips" aria-label="Auto-repaired clients">
+            <span class="chip">~/.claude.json</span>
+            <span class="chip">Codex</span>
+            <span class="chip">Cursor</span>
+            <span class="chip">Windsurf</span>
+            <span class="chip">Gemini</span>
+            <span class="chip">Hooks</span>
+          </div>
+        </article>
+
+        <!-- Wide 7-col: Interactive Obsidian Dark vs Frosted Light Wipe Slider -->
+        <article class="bento-card span-7">
+          <span class="bento-kicker">Adaptive macOS Sequoia Craft</span>
+          <h3>Obsidian dark &amp; frosted light &mdash; drag to compare</h3>
+          <p>Both themes are hand-tuned for macOS WebKit with high-contrast legibility, native overlay titlebar telemetry, and full keyboard accessibility.</p>
+          <div class="compare-slider-wrap" id="theme-compare">
+            <img src="screen-explorer.png" width="1440" height="900" alt="SAGE v12 Memory Explorer in Obsidian Dark theme">
+            <div class="compare-light-layer">
+              <img src="assets/screen-explorer-light.png" width="1440" height="900" alt="SAGE v12 Memory Explorer in Frosted Light theme">
+            </div>
+            <span class="compare-tag compare-tag-dark">OBSIDIAN DARK</span>
+            <span class="compare-tag compare-tag-light">FROSTED LIGHT</span>
+            <div class="compare-divider" aria-hidden="true">
+              <span class="compare-knob">&harr;</span>
+            </div>
+            <input class="compare-range" id="theme-compare-range" type="range" min="5" max="95" value="52" aria-label="Compare Obsidian Dark and Frosted Light themes">
+          </div>
+        </article>
+
+        <!-- Row 3: 4 + 4 + 4 -->
+        <article class="bento-card span-4">
+          <span class="bento-kicker">Access Control</span>
+          <h3>Clearance &amp; per-domain RBAC</h3>
+          <p>Every agent gets its own keypair, clearance tier, and explicit domain read/write grants. Root authority stays isolated from coding agents.</p>
+          <div class="tier-row">
+            <span class="tier-pill">Public</span>
+            <span class="tier-pill">Internal</span>
+            <span class="tier-pill is-accent">Confidential</span>
+            <span class="tier-pill">Secret</span>
+          </div>
+        </article>
+
+        <article class="bento-card span-4">
+          <span class="bento-kicker">P2P Federation</span>
+          <h3>Human-verified peering</h3>
+          <p>Pair nodes via QR or spoken verification codes. Connecting never shares memories automatically; grant directional <code>Read</code> or <code>Copy</code> per domain and revoke anytime.</p>
+          <div class="tier-row">
+            <span class="tier-pill is-accent">QR / Spoken SAS</span>
+            <span class="tier-pill">Read</span>
+            <span class="tier-pill">Copy</span>
+          </div>
+        </article>
+
+        <article class="bento-card span-4">
+          <span class="bento-kicker">Inbox &amp; PQC Roadmap</span>
+          <h3>Durable handoffs, ready for post-quantum</h3>
+          <p>Coordinate agents with explicit message claims, replies, and durable tasks. Vault AES-256-GCM is already CNSA 2.0 quantum-resistant; hybrid ML-KEM transport and ML-DSA-87 signature agility are planned by v12.1.0.</p>
+          <div class="tier-row">
+            <span class="tier-pill is-accent">AES-256-GCM</span>
+            <span class="tier-pill">ML-KEM</span>
+            <span class="tier-pill">ML-DSA-87</span>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. 03 // Install or Upgrade -->
   <section class="band band-subtle" id="download">
     <div class="container">
       <div class="band-head">
-        <p class="band-eyebrow">Install or upgrade</p>
+        <p class="band-eyebrow">03 // Install or upgrade</p>
         <h2>Native on Apple Silicon. Lockstep everywhere else.</h2>
-        <p>Tauri 2 native desktop (~128 MiB RSS vs ~358 MiB in our Electron 43 benchmark) over the exact same sovereign Go daemon.</p>
+        <p>Every platform ships in lockstep on <span data-sage-version>v12.0.0</span> over the exact same sovereign Go daemon and MCP protocol.</p>
       </div>
 
       <div class="platform-grid">
@@ -143,7 +331,7 @@
         <article class="card">
           <span class="card-tag">Windows &amp; Linux</span>
           <h3>Desktop daemon &amp; Docker</h3>
-          <p>Full <span data-sage-version>v12.0.0</span> daemon, browser CEREBRUM UI, MCP bridge, CLI, and multi-arch Docker image.</p>
+          <p>Full <span data-sage-version>v12.0.0</span> daemon, browser CEREBRUM UI, MCP bridge, CLI, and multi-arch Docker image (<code>amd64</code> + <code>arm64</code>).</p>
           <div class="card-actions">
             <a class="btn btn-sm btn-secondary" href="https://github.com/l33tdawg/sage/releases/latest/download/SAGE-Windows-Setup.exe">Windows EXE</a>
             <a class="btn btn-sm btn-secondary" href="https://github.com/l33tdawg/sage/releases/latest/download/sage-gui-linux-amd64.tar.gz">Linux tar.gz</a>
@@ -160,84 +348,90 @@
           </div>
         </article>
       </div>
-
-      <div class="download-bar">
-        <div>
-          <strong id="download-count" data-count="32030" data-updated-at="2026-12-31T02:32:10.714Z">32,030</strong> package downloads across GitHub releases
-        </div>
-        <span id="download-status">Last known count &middot; Dec 31, 2026, 02:32 UTC</span>
-      </div>
     </div>
   </section>
 
-  <!-- 3. Bento Grid: How Governed Memory Works -->
-  <section class="band" id="features">
+  <!-- 5. 04 // Quickstart & Developers -->
+  <section class="band" id="get-started">
     <div class="container">
-      <div class="band-head" id="trust">
-        <p class="band-eyebrow">Capabilities</p>
-        <h2>Memory treated like a ledger, not a scratchpad.</h2>
-        <p>A memory in SAGE is a signed claim with an author, a lifecycle, and an access boundary. Consensus governs admission and provenance; it does not replace human judgment on factual truth.</p>
+      <div class="band-head" id="developers">
+        <p class="band-eyebrow">04 // Get started</p>
+        <h2>Running in three minutes.</h2>
+        <p>One local node feeds Claude Code, Claude Desktop, Codex, Cursor, Windsurf, and your own Python scripts.</p>
       </div>
 
-      <div class="bento-grid" id="network">
-        <article class="bento-tile">
-          <div class="bento-icon" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
-          </div>
-          <h3>Signed admission &amp; decay</h3>
-          <p>Every record is Ed25519-signed by its agent, proposed, corroborated or challenged, committed, and decayed over time. Deprecation hides a claim from recall while keeping its audit trail intact.</p>
-        </article>
+      <div class="steps-row">
+        <div class="step-card">
+          <span class="step-num">01</span>
+          <h3>Open SAGE</h3>
+          <p>Drag <code>SAGE.app</code> into Applications and launch it. Complete the guided setup wizard (optional vault encryption and local Ollama embeddings).</p>
+        </div>
+        <div class="step-card">
+          <span class="step-num">02</span>
+          <h3>Connect your AI tool</h3>
+          <p>Click <strong>Connect agent</strong> inside SAGE (or follow the <a href="connect.html">connection guide</a>) to wire Claude Code, Codex, Cursor, or ChatGPT.</p>
+        </div>
+        <div class="step-card">
+          <span class="step-num">03</span>
+          <h3>Inspect what it remembers</h3>
+          <p>Watch live memory firing in the 3D Brain, trace evidence in Memory Explorer, or pull records straight from Python and signed REST.</p>
+        </div>
+      </div>
 
-        <article class="bento-tile">
-          <div class="bento-icon" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      <div class="code-panel" id="python-quickstart">
+        <div class="code-panel-bar">
+          <div class="code-tabs" role="group" aria-label="Developer integration examples">
+            <button class="seg-btn" type="button" aria-pressed="true" data-code-tab="tab-mcp">MCP (macOS v12)</button>
+            <button class="seg-btn" type="button" aria-pressed="false" data-code-tab="tab-claude">Claude Code CLI</button>
+            <button class="seg-btn" type="button" aria-pressed="false" data-code-tab="tab-python">Python SDK</button>
+            <button class="seg-btn" type="button" aria-pressed="false" data-code-tab="tab-docker">Docker</button>
           </div>
-          <h3>Local vault &amp; untrusted WebView</h3>
-          <p>Data lives locally in BadgerDB/SQLite under <code>~/.sage/</code> with optional AES-256-GCM vault encryption. The Tauri 2 shell treats even its own WebView as untrusted with deny-by-default capabilities.</p>
-        </article>
+          <span class="card-meta">127.0.0.1:8080 &middot; local-first</span>
+        </div>
 
-        <article class="bento-tile">
-          <div class="bento-icon" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <div class="code-body">
+          <div id="tab-mcp" class="code-pane active">
+<pre><code>{
+  "mcpServers": {
+    "sage": {
+      "command": "/Applications/SAGE.app/Contents/Resources/binaries/sage-gui",
+      "args": ["mcp"]
+    }
+  }
+}</code><button class="copy-btn" type="button" onclick="copyPre(this)">Copy</button></pre>
           </div>
-          <h3>Clearance &amp; per-domain RBAC</h3>
-          <p>Every agent gets its own cryptographic identity, clearance tier, and explicit domain read/write grants. Root authority stays separate from day-to-day coding agents.</p>
-        </article>
 
-        <article class="bento-tile">
-          <div class="bento-icon" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          <div id="tab-claude" class="code-pane">
+<pre><code>claude mcp add --transport stdio sage -- \
+  /Applications/SAGE.app/Contents/Resources/binaries/sage-gui mcp</code><button class="copy-btn" type="button" onclick="copyPre(this)">Copy</button></pre>
           </div>
-          <h3>Sovereign P2P federation</h3>
-          <p>Pair machines with human-verified QR or spoken codes. Connecting never shares memories automatically; you grant directional per-domain Read or Copy access and can revoke it at any time.</p>
-        </article>
 
-        <article class="bento-tile">
-          <div class="bento-icon" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          </div>
-          <h3>Durable inbox &amp; task handoffs</h3>
-          <p>Coordinate Claude Code, Codex, and custom agents with explicit message claims, replies, handoffs, and durable backlog tasks instead of losing context across terminals.</p>
-        </article>
+          <div id="tab-python" class="code-pane">
+<pre><code>pip install sage-agent-sdk==<span data-sage-version-bare>12.0.0</span>
 
-        <article class="bento-tile">
-          <div class="bento-icon" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+from sage_sdk import SageClient
+
+client = SageClient(base_url="http://127.0.0.1:8080", key_path="~/.sage/agents/my-agent/agent.key")
+hits = client.recall(query="v12 upgrade handoff", domain="engineering", top_k=5)</code><button class="copy-btn" type="button" onclick="copyPre(this)">Copy</button></pre>
           </div>
-          <h3>Local embeddings &amp; reranker</h3>
-          <p>Hybrid BM25 and semantic retrieval with managed local Ollama embeddings (<code>nomic-embed-text</code>) and a local <code>llama-server</code> cross-encoder reranker (<code>bge-reranker-v2-m3</code>).</p>
-        </article>
+
+          <div id="tab-docker" class="code-pane">
+<pre><code>docker run -d --name sage -p 127.0.0.1:8080:8080 \
+  -v sage-data:/root/.sage \
+  ghcr.io/l33tdawg/sage:<span data-sage-version-bare>12.0.0</span></code><button class="copy-btn" type="button" onclick="copyPre(this)">Copy</button></pre>
+          </div>
+        </div>
       </div>
     </div>
   </section>
 
-  <!-- 4. Why SAGE -->
+  <!-- 6. 05 // Why SAGE -->
   <section class="band band-subtle" id="why-sage">
     <div class="container">
       <div class="band-head">
-        <p class="band-eyebrow">Why SAGE</p>
+        <p class="band-eyebrow">05 // Why SAGE</p>
         <h2>How governed memory differs from bare RAG and scratchpads.</h2>
-        <p>Different tools solve different problems. Use a flat file when one session needs notes; use SAGE when multiple agents or weeks of work depend on knowing who wrote what.</p>
+        <p>Use a flat file when one session needs quick notes; use SAGE when multiple agents or months of work depend on knowing who wrote what.</p>
       </div>
 
       <div class="compare-grid">
@@ -274,74 +468,11 @@
     </div>
   </section>
 
-  <!-- 5. Quickstart & Developers -->
-  <section class="band" id="get-started">
-    <div class="container">
-      <div class="band-head" id="developers">
-        <p class="band-eyebrow">Get started</p>
-        <h2>Running in three minutes.</h2>
-        <p>One local node feeds Claude Code, Claude Desktop, Codex, Cursor, Windsurf, and your own Python scripts.</p>
-      </div>
-
-      <div class="steps-row">
-        <div class="step-card">
-          <span class="step-num">1</span>
-          <h3>Open SAGE</h3>
-          <p>Drag <code>SAGE.app</code> into Applications and launch it. Complete the guided setup wizard (optional vault encryption and local Ollama embeddings).</p>
-        </div>
-        <div class="step-card">
-          <span class="step-num">2</span>
-          <h3>Connect your AI tool</h3>
-          <p>Click <strong>Connect agent</strong> inside SAGE (or follow the <a href="connect.html">connection guide</a>) to wire Claude Code, Codex, Cursor, or ChatGPT.</p>
-        </div>
-        <div class="step-card">
-          <span class="step-num">3</span>
-          <h3>Inspect what it remembers</h3>
-          <p>Watch live memory firing in the 3D Brain, trace evidence in Memory Explorer, or pull records straight from Python and signed REST.</p>
-        </div>
-      </div>
-
-      <div class="code-panel" id="python-quickstart">
-        <div class="code-tabs" role="group" aria-label="Developer integration examples">
-          <button class="seg-btn" type="button" aria-pressed="true" data-code-tab="tab-mcp">MCP (macOS v12)</button>
-          <button class="seg-btn" type="button" aria-pressed="false" data-code-tab="tab-python">Python SDK</button>
-          <button class="seg-btn" type="button" aria-pressed="false" data-code-tab="tab-docker">Docker &amp; CLI</button>
-        </div>
-
-        <div id="tab-mcp" class="code-pane active">
-<pre><code>{
-  "mcpServers": {
-    "sage": {
-      "command": "/Applications/SAGE.app/Contents/Resources/binaries/sage-gui",
-      "args": ["mcp"]
-    }
-  }
-}</code><button class="copy-btn" type="button" onclick="copyPre(this)">Copy</button></pre>
-        </div>
-
-        <div id="tab-python" class="code-pane">
-<pre><code>pip install sage-agent-sdk==<span data-sage-version-bare>12.0.0</span>
-
-from sage_sdk import SageClient
-
-client = SageClient(base_url="http://127.0.0.1:8080", key_path="~/.sage/agents/my-agent/agent.key")
-hits = client.recall(query="v12 upgrade handoff", domain="engineering", top_k=5)</code><button class="copy-btn" type="button" onclick="copyPre(this)">Copy</button></pre>
-        </div>
-
-        <div id="tab-docker" class="code-pane">
-<pre><code>docker run -d --name sage -p 127.0.0.1:8080:8080 \
-  -v sage-data:/root/.sage \
-  ghcr.io/l33tdawg/sage:<span data-sage-version-bare>12.0.0</span></code><button class="copy-btn" type="button" onclick="copyPre(this)">Copy</button></pre>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- 6. Research & Benchmarks -->
-  <section class="band band-subtle" id="research">
+  <!-- 7. 06 // Research & Benchmarks -->
+  <section class="band" id="research">
     <div class="container">
       <div class="band-head">
-        <p class="band-eyebrow">Research &amp; benchmarks</p>
+        <p class="band-eyebrow">06 // Research &amp; benchmarks</p>
         <h2>Measured, reproducible, and open access.</h2>
         <p>Every retrieval benchmark run and paper is published with its exact dataset, revision, and reproducer in the repository.</p>
       </div>
@@ -381,11 +512,11 @@ hits = client.recall(query="v12 upgrade handoff", domain="engineering", top_k=5)
     </div>
   </section>
 
-  <!-- 7. What's New & FAQ -->
-  <section class="band" id="faq">
+  <!-- 8. 07 // What's New & FAQ -->
+  <section class="band band-subtle" id="faq">
     <div class="container-narrow">
       <div class="band-head">
-        <p class="band-eyebrow">Release notes &amp; FAQ</p>
+        <p class="band-eyebrow">07 // Release notes &amp; FAQ</p>
         <h2>What shipped in <span data-sage-version>v12.0.0</span></h2>
       </div>
 
@@ -425,6 +556,10 @@ hits = client.recall(query="v12 upgrade handoff", domain="engineering", top_k=5)
 
 <footer class="site-footer">
   <div class="container">
+    <div class="footer-brand">
+      <img class="brand-icon" src="assets/sage-logo-mark.svg" width="26" height="26" alt="" aria-hidden="true">
+      <img class="brand-wordmark" src="assets/sage-wordmark.svg" width="66" height="14" alt="SAGE">
+    </div>
     <div class="footer-links">
       <a href="connect.html">Connection guide</a>
       <a href="privacy.html">Privacy details</a>
@@ -440,11 +575,10 @@ hits = client.recall(query="v12 upgrade handoff", domain="engineering", top_k=5)
 
 <script type="module" src="download-counter.mjs"></script>
 <script>
-// Theme toggle
+// Obsidian-first theme toggle (dark default, light opt-in)
 const themeBtn = document.getElementById('theme-toggle');
 themeBtn?.addEventListener('click', () => {
-  const prefersDark = matchMedia('(prefers-color-scheme: dark)').matches;
-  const current = document.documentElement.dataset.theme || (prefersDark ? 'dark' : 'light');
+  const current = document.documentElement.dataset.theme || 'dark';
   const next = current === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = next;
   try { localStorage.setItem('sage-site-theme', next); } catch {}
@@ -505,11 +639,17 @@ if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
   if (staticBrain) activateShowcase(staticBrain, false);
 }
 
+// Interactive Obsidian Dark / Frosted Light wipe slider
+const compareWrap = document.getElementById('theme-compare');
+const compareRange = document.getElementById('theme-compare-range');
+compareRange?.addEventListener('input', () => {
+  compareWrap?.style.setProperty('--split', `${compareRange.value}%`);
+});
+
 // Developer code tabs
 const codeTabs = document.querySelectorAll('[data-code-tab]');
 for (const tab of codeTabs) {
   tab.addEventListener('click', () => {
-    const target = tab.dataset.codeTab;
     for (const other of codeTabs) {
       const active = other === tab;
       other.setAttribute('aria-pressed', String(active));
