@@ -1,6 +1,6 @@
 // Entirely fabricated fixture data. No network/node/private state is read.
-export const fixtureVersion = '2026-10-05-v1';
-export const fixedNow = '2026-10-05T09:00:00.000Z';
+export const fixtureVersion = '2027-01-01-v12';
+export const fixedNow = '2027-01-01T09:00:00.000Z';
 export const domains = ['project-planning', 'design-notes', 'code-review', 'research', 'writing', 'gardening', 'astronomy', 'team-lessons'];
 export const agents = ['Planner', 'Researcher', 'Builder', 'Editor'].map((name, i) => ({
   agent_id: String(i + 1).repeat(64), name: `${name} · sample`, avatar: ['🗂️', '🔬', '🛠️', '✍️'][i],
@@ -13,7 +13,7 @@ export const nodes = Array.from({ length: 160 }, (_, i) => ({
   content: `Synthetic example ${i + 1}: Keep decisions, evidence and next steps together for ${domains[i % domains.length].replaceAll('-', ' ')}.`,
   memory_type: i % 5 === 0 ? 'inference' : i % 3 === 0 ? 'fact' : 'observation',
   status: 'committed', confidence: 0.82 + (i % 14) / 100,
-  corroboration_count: i % 5, created_at: '2026-10-04T12:00:00Z',
+  corroboration_count: i % 5, created_at: '2026-12-31T14:30:00Z',
   agent: agents[i % agents.length].agent_id, agent_name: agents[i % agents.length].name,
 }));
 export const edges = nodes.slice(8).map((node, i) => ({ source: nodes[i].id, target: node.id, type: 'related' }));
@@ -25,17 +25,18 @@ export const stats = { total_memories: nodes.length, committed: nodes.length, pr
 export const connections = ['studio', 'research'].map((name, i) => ({
   remote_chain_id: `sample-${name}-chain`, peer_name: `${name === 'studio' ? 'Studio' : 'Research'} · sample`,
   status: 'active', expired: false, paused: false, local_role: 'host', endpoint: `https://${name}.sage.test`,
-  peer_pubkey: String(i + 5).repeat(64), created_at: '2026-10-01T10:00:00Z',
+  peer_pubkey: String(i + 5).repeat(64), created_at: '2026-12-28T10:00:00Z',
   route: { state: 'direct', selected: { kind: 'direct', endpoint: 'https://peer.sage.test' }, candidates: [{ kind: 'direct', ready: true }] },
 }));
 export function sampleResponses(version) {
   const chain = { chain_id: 'synthetic-sage-preview', moniker: 'Sample node', block_height: 1284,
-    block_time: '2026-10-05T08:58:00Z', app_version: 28, peers: 0, voting_power: 10,
+    block_time: '2027-01-01T08:59:12Z', app_version: 30, peers: 0, voting_power: 10,
     catching_up: false, mempool_txs: 0, app_hash: 'a'.repeat(64) };
   const health = { sage: 'running', version, boot_id: 'synthetic-boot', uptime: '2h15m0s',
     encrypted: true, vault_locked: false, rest_addr: '127.0.0.1:18080', chain, memories: stats,
+    process: { cpu_percent: 1.4, memory_bytes: 148897792, goroutines: 42 },
     embedder: { provider: 'ollama', model: 'nomic-embed-text', dimension: 768, ready: true,
-      semantic: true, online: true, reranker: { enabled: false, model: 'bge-reranker-v2-m3' } },
+      semantic: true, online: true, reranker: { enabled: true, model: 'bge-reranker-v2-m3' } },
     signer_fences: { held: false, count: 0, fences: [] }, memory_gate: { enabled: false } };
   return new Map(Object.entries({
     '/v1/dashboard/auth/check': { auth_required: true, authenticated: true },
@@ -54,18 +55,21 @@ export function sampleResponses(version) {
     '/v1/dashboard/federation/shareable-domains': { domains: domains.map(domain => ({ domain, domain_tag: domain, memory_count: 20, authority: 'owned', can_share: true, owner_agent_id: agents[domains.indexOf(domain) % agents.length].agent_id })) },
     '/v1/dashboard/federation/connections': { connections, local_chain_id: 'synthetic-sage-preview', local_network_name: 'Sample workspace' },
     '/v1/dashboard/federation/network-name': { name: 'Sample workspace', network_name: 'Sample workspace' },
-    '/v1/dashboard/federation/readiness': { ready: true, state: 'ready', current_app_version: 28 },
-    '/v1/dashboard/settings/federation': { enabled: true },
+    '/v1/dashboard/federation/readiness': { ready: true, state: 'ready', current_app_version: 30 },
     '/v1/dashboard/federation/groups': { groups: [] },
+    '/v1/dashboard/settings/federation': { enabled: true },
     '/v1/dashboard/federation/lan-endpoint': { endpoint: 'https://sample-workspace.sage.test' },
     '/v1/dashboard/chain/validators': { count: 1, total_voting_power: 10, validators: [{ address: 'sample-validator', voting_power: 10 }] },
     '/v1/dashboard/settings/recall': { top_k: 10, min_confidence: 70 },
     '/v1/dashboard/settings/memory-mode': { mode: 'full' },
     '/v1/dashboard/settings/boot-instructions': { instructions: 'Sample agent instructions: preserve useful decisions and cite their evidence.' },
-    '/v1/dashboard/settings/reranker': { enabled: false, model: 'bge-reranker-v2-m3', kind: 'llamacpp', url: '' },
-    '/v1/dashboard/reranker/setup/status': { installed: false, running: false, available: false, model: 'bge-reranker-v2-m3' },
-    '/v1/dashboard/settings/reranker/detect': { found: false, detected: false },
-    '/v1/mcp-config': { mcpServers: { sage: { command: '/path/to/sage-gui', args: ['mcp'] } } },
+    '/v1/dashboard/settings/reranker': { enabled: true, model: 'bge-reranker-v2-m3', kind: 'llamacpp', url: 'http://127.0.0.1:8082' },
+    '/v1/dashboard/reranker/setup/status': { installed: true, running: true, available: true, managed: true, binary_found: true, engine_installed: true, model_ready: true, model_name: 'bge-reranker-v2-m3', model: 'bge-reranker-v2-m3', url: 'http://127.0.0.1:8082' },
+    '/v1/dashboard/settings/reranker/detect': { found: true, detected: true },
+    '/v1/dashboard/memories': { memories: nodes, total: nodes.length },
+    '/v1/dashboard/messages/count': { unread: 0, total: 0 },
+    '/v1/dashboard/tasks/backlog': { tasks: [], total: 0 },
+    '/v1/mcp-config': { mcpServers: { sage: { command: '/Applications/SAGE.app/Contents/Resources/binaries/sage-gui', args: ['mcp'] } } },
   }));
 }
 export function peerResponse(pathname, version) {

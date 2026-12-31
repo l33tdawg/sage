@@ -4,109 +4,116 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SAGE | Privacy &amp; data choices</title>
+<meta name="description" content="Local memory storage under ~/.sage/, optional AES-256-GCM vault encryption, zero app telemetry, and explicit external connections.">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
-<meta property="og:title" content="SAGE | Privacy &amp; data choices">
-<meta property="og:description" content="Local memory storage, optional vault encryption and configurable external connections. App and website privacy details.">
-<meta property="og:type" content="website">
-<meta property="og:url" content="https://l33tdawg.github.io/sage/privacy.html">
-<meta property="og:image" content="https://l33tdawg.github.io/sage/assets/og-sage-privacy-20261003.jpg">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="SAGE | Privacy &amp; data choices">
-<meta name="twitter:description" content="Local memory storage, optional vault encryption and configurable external connections. App and website privacy details.">
-<meta name="twitter:image" content="https://l33tdawg.github.io/sage/assets/og-sage-privacy-20261003.jpg">
-<style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap');
-*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
-:root {
-  --void: #06020e;
-  --surface: #110b22;
-  --border: #2a1d4a;
-  --muted: #afa4c1;
-  --text: #c8bfe0;
-  --bright: #ede8f7;
-  --accent: #a78bfa;
-}
-body {
-  font-family: 'DM Sans', system-ui, sans-serif;
-  background: var(--void);
-  color: var(--text);
-  line-height: 1.7;
-  -webkit-font-smoothing: antialiased;
-}
-.container { max-width: 720px; margin: 0 auto; padding: 60px 24px 80px; }
-h1 { color: var(--bright); font-size: 2rem; margin-bottom: 8px; }
-.updated { color: var(--muted); font-size: 0.85rem; margin-bottom: 40px; }
-h2 { color: var(--bright); font-size: 1.2rem; margin-top: 36px; margin-bottom: 12px; }
-p, li { font-size: 0.95rem; margin-bottom: 12px; }
-ul { margin-left: 24px; margin-bottom: 16px; }
-li { margin-bottom: 6px; }
-strong { color: var(--bright); }
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
-code { background: var(--surface); padding: 2px 6px; border-radius: 4px; font-size: 0.85rem; color: var(--accent); }
-.footer { margin-top: 60px; padding-top: 24px; border-top: 1px solid var(--border); text-align: center; color: var(--muted); font-size: 0.85rem; }
-</style>
-<link rel="stylesheet" href="brand.css">
-<link rel="stylesheet" href="document.css">
-<meta name="description" content="Local memory storage, optional vault encryption and configurable external connections. App and website privacy details.">
 <link rel="canonical" href="https://l33tdawg.github.io/sage/privacy.html">
 <meta property="og:site_name" content="SAGE">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://l33tdawg.github.io/sage/privacy.html">
+<meta property="og:title" content="SAGE | Privacy &amp; data choices">
+<meta property="og:description" content="Local memory storage under ~/.sage/, optional AES-256-GCM vault encryption, zero app telemetry, and explicit external connections.">
+<meta property="og:image" content="https://l33tdawg.github.io/sage/assets/og-sage-privacy-20270101.jpg">
 <meta property="og:image:type" content="image/jpeg">
-<meta property="og:image:alt" content="SAGE wordmark and lavender neural brain. Your memory. Your control. Privacy and data choices.">
-<meta name="twitter:image:alt" content="SAGE wordmark and lavender neural brain. Your memory. Your control. Privacy and data choices.">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="SAGE v12 privacy and sovereignty overview showing local Node Health">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="SAGE | Privacy &amp; data choices">
+<meta name="twitter:description" content="Local memory storage under ~/.sage/, optional AES-256-GCM vault encryption, zero app telemetry, and explicit external connections.">
+<meta name="twitter:image" content="https://l33tdawg.github.io/sage/assets/og-sage-privacy-20270101.jpg">
+<meta name="twitter:image:alt" content="SAGE v12 privacy and sovereignty overview showing local Node Health">
+<link rel="stylesheet" href="styles.css">
+<script>
+  try {
+    const saved = localStorage.getItem('sage-site-theme');
+    if (saved === 'light' || saved === 'dark') document.documentElement.dataset.theme = saved;
+  } catch {}
+</script>
 </head>
-<body class="brand-document brand-privacy">
+<body>
 <a class="skip-link" href="#main">Skip to content</a>
-<header class="brand-site-header"><div class="container brand-header-inner"><a href="./" class="brand-site-logo" aria-label="SAGE home"><img src="assets/sage-wordmark.svg" width="531" height="110" alt="SAGE"></a><nav class="brand-site-nav" aria-label="Site"><a href="./" class="document-home">Home</a><a href="./#get-started">Get started</a><a href="./#developers">Developers</a><a href="privacy.html" aria-current="page">Privacy</a><a class="document-download" href="https://github.com/l33tdawg/sage/releases/latest">Download</a></nav></div></header>
-<main class="container" id="main" tabindex="-1">
-  <section class="document-hero" aria-labelledby="page-heading"><p class="brand-eyebrow">Privacy &amp; data choices</p><h1 id="page-heading">Your memory.<br>Your control.</h1><p>Understand what SAGE stores, where data can go and which protections you choose to enable.</p></section>
-  <p class="updated">Last updated: October 3, 2026</p>
 
-  <div class="privacy-body">
-  <p><strong>(S)AGE ((S)overeign Agent Governed Experience)</strong> is an open-source, local-first AI memory system. This policy covers the (S)AGE desktop application and the (S)AGE Memory browser extension. The project website is described separately below.</p>
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand-link" href="./" aria-label="SAGE home">
+      <span class="brand-mark" aria-hidden="true">S</span>
+      <span>SAGE</span>
+    </a>
+    <nav class="site-nav" aria-label="Primary">
+      <a href="./">Overview</a>
+      <a href="./#get-started">Get started</a>
+      <a href="connect.html">Connect</a>
+      <a href="./#developers">Developers</a>
+      <a href="privacy.html" aria-current="page">Privacy</a>
+    </nav>
+    <div class="header-actions">
+      <button class="theme-btn" id="theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle light or dark theme">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/>
+        </svg>
+      </button>
+      <a class="btn btn-sm btn-primary" href="https://github.com/l33tdawg/sage/releases/latest">Download</a>
+    </div>
+  </div>
+</header>
 
-  <h2>The short version</h2>
-  <p><strong>Your memories are stored locally by default.</strong> (S)AGE runs on your computer with no required SAGE cloud account or product telemetry. Optional federation, synchronization, AI connectors and remote model providers can send data to the destinations you configure. Update checks and model setup also contact release and model hosts.</p>
+<main class="container-narrow" id="main" tabindex="-1">
+  <section class="doc-hero" aria-labelledby="page-heading">
+    <p class="band-eyebrow">Privacy &amp; data choices</p>
+    <h1 id="page-heading">Your memory.<br>Your machine.</h1>
+    <p>What SAGE stores locally, when data leaves your computer, and how optional protections work. Last updated: December 31, 2026.</p>
+  </section>
 
-  <h2>What data is stored</h2>
-  <ul>
-    <li><strong>AI memories</strong>: stored in local BadgerDB/SQLite stores at <code>~/.sage/</code> on your computer</li>
-    <li><strong>Agent working state</strong>: private media and workflow journal entries your agents store on the node, held in the same local stores</li>
-    <li><strong>Snapshots</strong>: scheduled backups stored locally under <code>~/.sage/data/snapshots/</code></li>
-    <li><strong>Encryption keys</strong>: signing keys and vault key material held on your node. Protect the passphrase and recovery key you use to unlock the vault</li>
-    <li><strong>Extension settings</strong>: your (S)AGE server URL (default: localhost:8080), stored in browser local storage</li>
-  </ul>
-  <p>Vault encryption for memory contents is optional. Private media and workflow journals require the vault and are encrypted at rest with AES-256-GCM.</p>
+  <div class="doc-section">
+    <p><strong>(S)AGE ((S)overeign Agent Governed Experience)</strong> is an open-source, local-first memory system for AI agents. This policy covers the SAGE v12 native desktop app, the local <code>sage-gui</code> daemon, and the optional browser extension. The project website is described separately below.</p>
 
-  <h2>Product telemetry and optional connections</h2>
-  <p>The SAGE app does not send product usage analytics to the project. It needs no SAGE cloud account. The local dashboard uses a session cookie for authentication.</p>
-  <p>The memories you and your agents store may contain personal or project information. If you configure a connector, federation or a remote provider, the data required by that feature can be sent to its configured destination.</p>
+    <h2>The short version</h2>
+    <p><strong>Your memories stay on your computer by default.</strong> SAGE needs no cloud account and sends no product analytics or usage telemetry. Data only leaves your machine when you turn on federation, synchronization, a remote model provider, or a tunnel connector. Update checks and managed local model downloads contact GitHub Releases and the configured model host.</p>
 
-  <h2>The project website</h2>
-  <p>The public project website loads Google Analytics and Google Fonts. Those services receive web requests from your browser. The application's no-telemetry statement refers to the SAGE app, not this website.</p>
+    <h2>What is stored locally</h2>
+    <ul>
+      <li><strong>Memories and index data:</strong> stored in local BadgerDB and SQLite databases under <code>~/.sage/</code>.</li>
+      <li><strong>Agent working state:</strong> private media and workflow journal entries stored locally and encrypted with AES-256-GCM when vault encryption is enabled.</li>
+      <li><strong>Snapshots and backups:</strong> written locally under <code>~/.sage/data/snapshots/</code> or the path you pass to <code>sage-gui backup --full</code>.</li>
+      <li><strong>Cryptographic keys:</strong> per-agent Ed25519 signing keys and vault key material under <code>~/.sage/</code>. Keep your vault passphrase and recovery key safe.</li>
+    </ul>
 
-  <h2>Browser extension permissions</h2>
-  <ul>
-    <li><strong>activeTab</strong>: to inject the (S)AGE sidebar into AI chat pages</li>
-    <li><strong>storage</strong>: to save your server URL and cryptographic keys locally in the browser</li>
-    <li><strong>scripting</strong>: to inject the content script that provides the sidebar and tool integration</li>
-    <li><strong>Host access to localhost:8080</strong>: to communicate with your local (S)AGE server</li>
-    <li><strong>Host access to chatgpt.com</strong>: to inject the content script on ChatGPT pages</li>
-  </ul>
+    <h2>Desktop shell confinement (v12)</h2>
+    <p>On macOS, the native Tauri 2 desktop app locks WebView navigation to your authenticated loopback daemon origin, runs with deny-by-default capabilities, and blocks remote subresource loads from inside the app UI.</p>
 
-  <h2>Network requests</h2>
-  <p>By default, (S)AGE talks to <strong>your own local server</strong> at <code>localhost:8080</code> (or the URL you configure). Optional federation, synchronization, Cloudflare tunnel, ChatGPT connector, embedding, and reranking flows make the network requests required by those features. Federation relays carry encrypted traffic but can observe connection metadata. Update checks and model setup can contact release and model hosts. The SAGE project does not receive your memory contents merely because you run a node.</p>
+    <h2>Optional network connections</h2>
+    <p>By default, SAGE talks only to <code>127.0.0.1:8080</code>. Enabling federation, synchronization, ChatGPT Work tunnels, or remote embedding providers makes the network requests required for those features. Federation relays carry encrypted payloads but can observe connection metadata. The SAGE project never receives your memory contents simply because you run a node.</p>
 
-  <h2>Open source</h2>
-  <p>All source code is publicly available at <a href="https://github.com/l33tdawg/sage">github.com/l33tdawg/sage</a> under the Apache 2.0 license. You can audit every line of code.</p>
+    <h2>This website</h2>
+    <p>The public pages at <code>l33tdawg.github.io/sage/</code> load Google Analytics on the home and connection pages (and use system fonts rather than third-party font CDNs). The no-telemetry statement above applies to the SAGE application itself, not this website.</p>
 
-  <h2>Contact</h2>
-  <p>For questions about this privacy policy, open an issue at <a href="https://github.com/l33tdawg/sage/issues">github.com/l33tdawg/sage/issues</a> or email <a href="mailto:l33tdawg@hackinthebox.org">l33tdawg@hackinthebox.org</a>.</p>
-
+    <h2>Open source &amp; contact</h2>
+    <p>Every line of source code is public under the <a href="https://github.com/l33tdawg/sage/blob/main/LICENSE">Apache 2.0 license</a> at <a href="https://github.com/l33tdawg/sage">github.com/l33tdawg/sage</a>. Questions or security reports: open an issue at <a href="https://github.com/l33tdawg/sage/issues">github.com/l33tdawg/sage/issues</a> or email <a href="mailto:l33tdawg@hackinthebox.org">l33tdawg@hackinthebox.org</a>.</p>
   </div>
 </main>
-<footer class="brand-site-footer"><div class="container"><div class="brand-footer-links"><a href="./">Home</a><a href="connect.html">Connection guide</a><a href="privacy.html">Privacy details</a><a href="https://github.com/l33tdawg/sage">GitHub</a><a href="https://sage-foundation.net/">SAGE Foundation</a></div><p>SAGE &middot; Persistent memory for AI agents &middot; Apache 2.0</p></div></footer>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-links">
+      <a href="./">Home</a>
+      <a href="connect.html">Connection guide</a>
+      <a href="privacy.html">Privacy details</a>
+      <a href="https://github.com/l33tdawg/sage">GitHub</a>
+      <a href="https://sage-foundation.net/">SAGE Foundation</a>
+    </div>
+    <p>SAGE &middot; Persistent, governed memory for AI agents &middot; Apache 2.0</p>
+  </div>
+</footer>
+
+<script>
+const themeBtn = document.getElementById('theme-toggle');
+themeBtn?.addEventListener('click', () => {
+  const prefersDark = matchMedia('(prefers-color-scheme: dark)').matches;
+  const current = document.documentElement.dataset.theme || (prefersDark ? 'dark' : 'light');
+  const next = current === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem('sage-site-theme', next); } catch {}
+});
+</script>
 </body>
 </html>
