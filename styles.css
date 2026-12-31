@@ -449,44 +449,27 @@ a.eyebrow-pill:hover { border-color: var(--border-accent); background: var(--sur
 .bento-card h3 { font-size: 1.18rem; font-weight: 650; letter-spacing: -0.02em; }
 .bento-card p { font-size: 0.9rem; color: var(--ink-secondary); line-height: 1.58; }
 
-/* Tauri vs Electron RSS Comparison Widget */
-.rss-widget {
-  margin-top: 6px; padding: 18px; border-radius: var(--radius-md);
+/* Native Workspace Highlights Widget */
+.workspace-list {
+  margin-top: 6px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.workspace-item {
+  display: flex; align-items: flex-start; gap: 12px;
+  padding: 12px 14px; border-radius: var(--radius-md);
   background: var(--code-bg); border: 1px solid var(--border);
-  display: flex; flex-direction: column; gap: 16px;
+  font-size: 0.85rem; color: var(--ink-secondary); line-height: 1.5;
 }
-.rss-row { display: flex; flex-direction: column; gap: 7px; }
-.rss-head {
-  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
-  font-size: 0.84rem;
-}
-.rss-name { font-weight: 600; color: var(--ink); display: flex; align-items: center; gap: 8px; }
-.rss-pill {
-  font-family: var(--font-mono); font-size: 0.69rem; font-weight: 600;
-  padding: 2px 7px; border-radius: 999px;
-  background: var(--green-soft); color: var(--green);
-}
-.rss-num { font-family: var(--font-mono); font-size: 0.8rem; color: var(--ink-secondary); font-variant-numeric: tabular-nums; }
-.rss-track {
-  height: 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); overflow: hidden;
-}
-:root[data-theme="light"] .rss-track { background: rgba(15, 23, 42, 0.08); }
-.rss-fill { height: 100%; border-radius: 999px; }
-.rss-fill-tauri {
-  width: 35.8%;
-  background: linear-gradient(90deg, var(--accent) 0%, var(--cyan) 100%);
-  box-shadow: 0 0 16px rgba(56, 217, 192, 0.35);
-}
-.rss-fill-electron {
-  width: 100%;
-  background: linear-gradient(90deg, rgba(161, 168, 184, 0.38) 0%, rgba(161, 168, 184, 0.58) 100%);
-}
-.rss-foot {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
-  font-size: 0.78rem; color: var(--ink-muted); font-family: var(--font-mono);
+.workspace-item strong { color: var(--ink); font-weight: 600; }
+.workspace-badge {
+  flex: none; min-width: 74px; text-align: center;
+  font-family: var(--font-mono); font-size: 0.72rem; font-weight: 650;
+  padding: 3px 8px; border-radius: 7px; margin-top: 1px;
+  background: var(--accent-soft); color: var(--accent);
+  border: 1px solid var(--border-accent);
 }
 
-/* Security Checklist Terminal Widget */
+/* Security / Provenance Checklist Widget */
 .sec-list {
   margin-top: 4px; list-style: none;
   display: flex; flex-direction: column; gap: 9px;
@@ -503,21 +486,35 @@ a.eyebrow-pill:hover { border-color: var(--border-accent); background: var(--sur
 }
 .sec-list strong { color: var(--ink); font-weight: 600; }
 
-/* Upgrade Path Diff Widget */
-.diff-box {
-  margin-top: 6px; padding: 14px 16px; border-radius: var(--radius-md);
+/* Agent-to-Agent Handoff Widget */
+.handoff-box {
+  margin-top: 4px; padding: 12px 14px; border-radius: var(--radius-md);
   background: var(--code-bg); border: 1px solid var(--border);
-  font-family: var(--font-mono); font-size: 0.76rem; line-height: 1.75;
-  overflow-x: auto;
+  display: flex; flex-direction: column; gap: 8px;
+  font-size: 0.8rem; color: var(--ink-secondary);
 }
-.diff-del {
-  display: block; color: var(--danger); background: var(--danger-soft);
-  padding: 1px 8px; border-radius: 5px; margin-bottom: 5px; white-space: nowrap;
+.handoff-row {
+  display: flex; align-items: baseline; gap: 10px; line-height: 1.45;
 }
-.diff-add {
-  display: block; color: var(--green); background: var(--green-soft);
-  padding: 1px 8px; border-radius: 5px; white-space: nowrap;
+.handoff-row strong { color: var(--ink); font-weight: 600; }
+.handoff-tag {
+  flex: none; min-width: 64px; text-align: center;
+  font-family: var(--font-mono); font-size: 0.67rem; font-weight: 700;
+  padding: 2px 6px; border-radius: 5px;
+  background: var(--accent-soft); color: var(--accent);
 }
+.handoff-tag.is-ok { background: var(--green-soft); color: var(--green); }
+.handoff-tag.is-cyan { background: rgba(56, 217, 192, 0.14); color: var(--cyan); }
+
+/* Multi-Agent MCP Tool Preview Widget */
+.mcp-preview {
+  margin-top: 6px; padding: 13px 15px; border-radius: var(--radius-md);
+  background: var(--code-bg); border: 1px solid var(--border);
+  font-family: var(--font-mono); font-size: 0.76rem; line-height: 1.85;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.mcp-fn { color: var(--cyan); font-weight: 600; display: inline-block; min-width: 112px; }
+.mcp-desc { color: var(--ink-secondary); }
 .client-chips {
   display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px;
 }
