@@ -557,3 +557,95 @@ func TestAppV25ContinuityWorkerDoesNotProposeOverUnrelatedCurrentOwner(t *testin
 	require.NoError(t, err)
 	require.Equal(t, fixture.agentID, owner)
 }
+
+func TestAppV25ContinuityWorkerSkipsMissingRecoveredAccessGroupWithoutLooping(t *testing.T) {
+	ctx := context.Background()
+	badgerStore, err := store.NewBadgerStore(filepath.Join(t.TempDir(), "badger"))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, badgerStore.CloseBadger()) }()
+	sqlite, err := store.NewSQLiteStore(ctx, filepath.Join(t.TempDir(), "memories.db"))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, sqlite.Close()) }()
+	progress := store.LegacyMemoryAdoptionProgress{State: "complete"}
+	require.NoError(t, sqlite.PublishLegacyMemoryAdoptionProgress(ctx, progress))
+
+	_, rootKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	_, writerKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	rootID := auth.PublicKeyToAgentID(rootKey.Public().(ed25519.PublicKey))
+	writerID := auth.PublicKeyToAgentID(writerKey.Public().(ed25519.PublicKey))
+	require.NoError(t, badgerStore.RegisterAgentWithCapabilities(
+		rootID, "Root", store.AppV23RoleAdmin, "", "", "", 1, 0,
+	))
+	require.NoError(t, badgerStore.RegisterAgentWithCapabilities(
+		writerID, "Writer", store.AppV23RoleMember, "", "", "", 2,
+		store.DefaultSelfRegisteredAgentCapabilities,
+	))
+	const domain = "shared-legacy-domain"
+	require.NoError(t, badgerStore.RegisterDomain(domain, rootID, "", 3))
+	require.NoError(t, badgerStore.EnsureAppV23Root("missing-group-worker", 100))
+	require.NoError(t, badgerStore.SetSharedDomain(domain))
+
+	plan := sha256.Sum256([]byte("legacy-shared-v1"))
+	require.NoError(t, badgerStore.ApplyAppV25DomainContinuity(
+		domain, []string{writerID}, plan[:], 1, 110,
+	))
+	rec, err := badgerStore.GetAppV25DomainContinuity(domain)
+	require.NoError(t, err)
+	require.NotNil(t, rec)
+	require.NotEmpty(t, rec.GroupID)
+	group, err := badgerStore.GetAppV23AccessGroup(rec.GroupID)
+	require.NoError(t, err)
+	require.NotNil(t, group)
+
+	// Delete the recovered access group so ValidateAppV25DomainContinuityBatch
+	// returns ErrAppV25DomainContinuityStateConflict ("recovered access group is missing").
+	require.NoError(t, badgerStore.MutateAppV23AccessGroup(
+		rootID, rec.GroupID, "", nil, group.Revision, true, 120,
+	))
+
+	rootState, err := badgerStore.GetAppV23Root()
+	require.NoError(t, err)
+	err = badgerStore.ValidateAppV25DomainContinuityBatch(
+		[]store.AppV25DomainContinuityBatchEntry{{
+			Domain:  domain,
+			Owner:   rootState.PrincipalID,
+			Writers: []string{writerID},
+		}},
+		appV25DomainContinuityPlanDigest([]appV25DomainContinuityEntry{{
+			Domain:  domain,
+			Owner:   rootState.PrincipalID,
+			Writers: []string{writerID},
+		}}),
+		rootState.Generation,
+		1,
+	)
+	require.ErrorIs(t, err, store.ErrAppV25DomainContinuityStateConflict)
+	require.ErrorContains(t, err, "recovered access group is missing")
+
+	_, signingKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	handler := NewDashboardHandler(sqlite, "test")
+	handler.BadgerStore = badgerStore
+	handler.SigningKey = signingKey
+	handler.AdminSigningKey = rootKey
+	// An unreachable RPC endpoint proves the worker skips the conflicting entry
+	// at preflight instead of broadcasting a doomed Code 72 transaction.
+	handler.CometBFTRPC = "http://unused.invalid"
+	handler.ConfigureAppV25Maintenance(true)
+	handler.noteAppV25MaintenanceProgress(progress)
+
+	run := &appV25DomainContinuityRun{plan: &appV25DomainContinuityPlan{
+		Entries: []appV25DomainContinuityEntry{{
+			Domain:  domain,
+			Owner:   rootState.PrincipalID,
+			Writers: []string{writerID},
+		}},
+	}}
+	more, err := handler.runAppV25DomainContinuityPassWithRun(ctx, zerolog.Nop(), run)
+	require.NoError(t, err)
+	require.False(t, more)
+	require.Empty(t, run.plan.Entries,
+		"a domain with a missing recovered access group must be skipped before broadcast instead of looping forever with Code 72")
+}

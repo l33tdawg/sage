@@ -30,7 +30,7 @@ Once running v12, routine v12 updates inside the app verify the replaced bundle 
    [full backup of the stopped node](#step-2--stop-the-node-and-take-a-real-backup)
    and a separate [local Secrets backup](reference/secrets.md#storage-and-recovery)
    if you use Secrets.
-3. Verify the checksum before opening `SAGE-v12.0.1-macOS-arm64.dmg`. Drag **SAGE** to
+3. Verify the checksum before opening `SAGE-v12.0.2-macOS-arm64.dmg`. Drag **SAGE** to
    **Applications** and replace the old app. If macOS refuses to verify the
    app, stop and check the download against the release.
 4. Open **SAGE** from **Applications**. Your existing `~/.sage/` home and `app-v30` chain open in place with zero re-indexing. If you see an unexpected first-run screen, stop and check which SAGE home you opened before creating anything.
@@ -291,7 +291,8 @@ Use this to work out how far your chain has to climb.
 | v11.26.9 | Security hardening patch: strict `script-src` CSP, loopback-only unencrypted health disclosure, plaintext stripped from SSE, operator gate on `/v1/mcp-config`, updater downgrade/URL bounds, hardened `ollamad`/`rerankd` archive extraction, and safe legacy-identity memory handover. App-v30 unchanged; no migration. |
 | v11.26.10 | Encrypted GUI startup P0 deadlock fix (guards FTS backfill on vault state, launches background SQLite maintenance after HTTP start) and clean v11 → v12 cross-major macOS update guidance (directs Apple Silicon macOS 26+ users to the signed v12 DMG and keeps Intel/older macOS safely on v11). App-v30 unchanged; no migration. |
 | v12.0.0 | Native macOS app: initial v12 GA release (Tauri 2 shell, 3D Brain, in-place app-v30 upgrade, MCP path self-healing). |
-| v12.0.1 | Native macOS app: use the [signed DMG for the first upgrade](#moving-from-v11-to-v12-on-mac). Automatic v11 MCP/symlink self-healing on boot and cryptographic `sage-shell` auto-handoff on v12 updates. App-v30 remains the automatic ceiling. No chain reset. |
+| v12.0.1 | Native macOS app: live titlebar CPU/RAM telemetry fix (1-second sliding-window sampler, `Cache-Control: no-store`, 5-second visibility-aware polling) and dependency updates (`go-libp2p` 0.55.0, `pgx` 5.14.1). |
+| v12.0.2 | Native macOS app: fixes a 3-way `sync.RWMutex` deadlock during coordinated in-app update restarts, prevents the `app-v25` domain-continuity worker from looping forever on deterministic Code 72 policy conflicts (`recovered access group is missing`), collapses Settings' double sidebar into a horizontal top tab bar, and matches the native shell recovery screen to CEREBRUM's Obsidian Sequoia theme. Use the [signed DMG for the first v11 → v12 upgrade](#moving-from-v11-to-v12-on-mac). App-v30 remains the automatic ceiling. No chain reset. |
 
 ### v11.18.3 — the signer fence, and what it does *not* cover
 

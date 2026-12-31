@@ -180,6 +180,26 @@ func releaseRestartFence(release *func()) {
 	*release = nil
 }
 
+// releasePreflightFenceForDrain records whether this restart is a version
+// transition and releases the preflight snapshot read fence
+// (app.runtimeViewMu.RLock) before draining HTTP listeners and background
+// workers. Holding app.runtimeViewMu.RLock while CometBFT enters Commit
+// (app.runtimeViewMu.Lock) blocks all new RLock() callers (HTTP handlers,
+// voter.Run, RunCanonicalCleanupWorker) behind the queued writer in Go's
+// sync.RWMutex, causing REST drain timeouts and a permanent 3-way deadlock in
+// stopWorkers() / backgroundWG.Wait(). The authoritative zero-loss snapshot is
+// taken after nodeCtrl.StopChain().
+func releasePreflightFenceForDrain(restarting bool, prepared *preparedRestartRequest, fenceRelease *func(), versionTransition *bool) {
+	if fenceRelease != nil && *fenceRelease == nil && prepared != nil && prepared.release != nil {
+		*fenceRelease = prepared.release
+		prepared.release = nil
+	}
+	if restarting && fenceRelease != nil && *fenceRelease != nil && versionTransition != nil {
+		*versionTransition = true
+	}
+	releaseRestartFence(fenceRelease)
+}
+
 func releaseQueuedRestartFences(requests <-chan preparedRestartRequest) {
 	for {
 		select {
@@ -2660,6 +2680,7 @@ func runServe(startupProof string) (rerr error) {
 	// Start only after graceful shutdown can receive the orphan signal.
 	startParentWatchdog()
 	restarting := false
+	versionTransitionRestart := false
 	if startupErr == nil {
 	waitForShutdown:
 		for {
@@ -2694,8 +2715,8 @@ func runServe(startupProof string) (rerr error) {
 						"outstanding submission, and the updater may request the restart again")
 					continue
 				}
-				restartFenceRelease = preparedRestart.release
 				restarting = true
+				releasePreflightFenceForDrain(restarting, &preparedRestart, &restartFenceRelease, &versionTransitionRestart)
 				logger.Info().Msg("coordinated restart requested — draining node")
 				break waitForShutdown
 			case serveErr := <-serveErrors:
@@ -2817,12 +2838,10 @@ func runServe(startupProof string) (rerr error) {
 		// the two call sites do not have to coordinate.
 		tx.QuiesceSigningForRestart()
 	}
-	if restartFenceRelease == nil && preparedRestart.release != nil {
-		restartFenceRelease = preparedRestart.release
-	}
 	if restarting && preparedRestart.commit != nil {
 		preparedRestart.commit()
 	}
+	releasePreflightFenceForDrain(restarting, &preparedRestart, &restartFenceRelease, &versionTransitionRestart)
 	// With every HTTP admission point closed and active handler gone, no new
 	// dashboard job can Add to the worker group while it is being joined.
 	stopWorkers()
@@ -2886,14 +2905,14 @@ func runServe(startupProof string) (rerr error) {
 			snapshotScheduler.WaitIdle()
 		}
 	}
-	versionTransitionRestart := restarting && restartFenceRelease != nil
 	if versionTransitionRestart {
 		// Every external transaction admission point and background producer is
-		// now drained. Release the preflight fence so any ABCI Commit that already
-		// entered can finish, then stop Comet and wait for that final durable
-		// commit. The second snapshot below is the authoritative zero-loss gate.
-		restartFenceRelease()
-		restartFenceRelease = nil
+		// now drained, and the preflight fence has already been released above
+		// so any ABCI Commit that already entered could finish cleanly without
+		// deadlocking stopWorkers(). Stop Comet and wait for that final
+		// durable commit. The second snapshot below is the authoritative
+		// zero-loss gate.
+		releaseRestartFence(&restartFenceRelease)
 		stopErr := nodeCtrl.StopChain()
 		if stopErr != nil {
 			shutdownErrs = append(shutdownErrs, fmt.Errorf("stop CometBFT before restart snapshot: %w", stopErr))

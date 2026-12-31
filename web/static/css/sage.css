@@ -1836,7 +1836,7 @@ html.sage-native-macos .top-bar:has(.mx-menu) {
 .detail-inline .detail-section { margin-bottom: 16px; }
 .detail-inline .detail-content { max-height: 320px; overflow-y: auto; }
 
-/* Settings page — edge-to-edge macOS System Settings 2-column split (scoped to .settings-split so OverviewPage is untouched) */
+/* Settings page — single top segmented tab bar below the titlebar (no second sidebar) */
 .settings-page {
     flex: 1;
     overflow-y: auto;
@@ -1859,36 +1859,41 @@ html.sage-native-macos .top-bar:has(.mx-menu) {
     max-width: none;
     margin: 0;
     display: flex;
+    flex-direction: column;
     gap: 0;
     align-items: stretch;
 }
 .settings-rail {
-    width: 224px;
-    flex: 0 0 224px;
+    width: auto;
+    flex: 0 0 auto;
     display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 12px 10px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 10px clamp(16px, 3vw, 32px);
     border-radius: 0;
     background: var(--bg-surface);
     border: 0;
-    border-right: 1px solid var(--border);
-    overflow-y: auto;
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
 }
 .settings-layout .settings-tabs {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
     margin-bottom: 0;
     border-bottom: none;
     padding-bottom: 0;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
 }
 .settings-layout .settings-tab {
-    width: 100%;
+    width: auto;
     justify-content: flex-start;
-    gap: 9px;
-    padding: 6px 9px;
+    gap: 7px;
+    padding: 5px 10px;
     border-radius: 7px;
     border-bottom: none;
     margin-bottom: 0;
@@ -1896,6 +1901,7 @@ html.sage-native-macos .top-bar:has(.mx-menu) {
     font-weight: 500;
     color: var(--text-dim);
     text-align: left;
+    white-space: nowrap;
 }
 .settings-layout .settings-tab:hover {
     background: var(--overlay-weak);
@@ -1908,9 +1914,9 @@ html.sage-native-macos .top-bar:has(.mx-menu) {
     border-bottom-color: transparent;
 }
 .settings-tab-badge {
-    width: 22px;
-    height: 22px;
-    border-radius: 6px;
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1918,7 +1924,7 @@ html.sage-native-macos .top-bar:has(.mx-menu) {
     color: #ffffff;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
 }
-.settings-tab-badge svg { opacity: 1 !important; width: 12px; height: 12px; }
+.settings-tab-badge svg { opacity: 1 !important; width: 11px; height: 11px; }
 .settings-badge-overview { background: linear-gradient(135deg, #2584f5, #0a58ca); }
 .settings-badge-connection { background: linear-gradient(135deg, #1fb05e, #147a3e); }
 .settings-badge-recall { background: linear-gradient(135deg, #8b68f7, #6140d1); }
@@ -1927,16 +1933,18 @@ html.sage-native-macos .top-bar:has(.mx-menu) {
 .settings-badge-memory-gate { background: linear-gradient(135deg, #d98200, #a85f00); }
 .settings-badge-updates { background: linear-gradient(135deg, #168c9c, #0d626e); }
 .settings-rail-footer {
-    margin-top: auto;
-    padding-top: 8px;
-    border-top: 1px solid var(--border);
+    margin-top: 0;
+    margin-left: auto;
+    padding-top: 0;
+    border-top: 0;
+    flex-shrink: 0;
 }
 .settings-rail-guide-btn {
-    width: 100%;
-    display: flex;
+    width: auto;
+    display: inline-flex;
     align-items: center;
-    gap: 8px;
-    padding: 6px 8px;
+    gap: 6px;
+    padding: 5px 9px;
     border: none;
     border-radius: 7px;
     background: transparent;
@@ -1976,7 +1984,7 @@ html.sage-native-macos .top-bar:has(.mx-menu) {
     padding: 22px clamp(20px, 4vw, 40px) 44px;
 }
 .settings-page.settings-split .settings-tab-content {
-    max-width: 780px;
+    max-width: 820px;
     margin-inline: auto;
     display: flex;
     flex-direction: column;
@@ -2020,31 +2028,18 @@ html.sage-native-macos .top-bar:has(.mx-menu) {
         overflow-y: auto;
     }
     .settings-page.settings-split > .settings-layout {
-        flex-direction: column;
         height: auto;
     }
     .settings-rail {
-        width: auto;
-        flex: none;
-        border-right: 0;
-        border-bottom: 1px solid var(--border);
         padding: 8px 10px;
         gap: 6px;
         overflow: visible;
     }
-    .settings-layout .settings-tabs {
-        flex-direction: row;
-        flex-wrap: wrap;
-        gap: 4px;
-    }
     .settings-layout .settings-tab {
-        width: auto;
         padding: 6px 9px;
-        gap: 7px;
     }
     .settings-rail-footer {
-        margin-top: 0;
-        padding-top: 6px;
+        margin-left: 0;
     }
     .settings-pane {
         overflow: visible;
