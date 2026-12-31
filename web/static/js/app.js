@@ -9174,6 +9174,8 @@ function HealthBar({ paused, onVersion }) {
     const [healthUnavailable, setHealthUnavailable] = useState(false);
     const startedAt = useRef(null);
     const mounted = useRef(true);
+    const pausedRef = useRef(paused);
+    pausedRef.current = paused;
     const onVersionRef = useRef(onVersion);
     onVersionRef.current = onVersion;
 
@@ -9181,16 +9183,11 @@ function HealthBar({ paused, onVersion }) {
         mounted.current = true;
         loadHealth();
         const interval = setInterval(() => {
-            if (!document.hidden) loadHealth();
+            if (!pausedRef.current && !document.hidden) loadHealth();
         }, 5000);
-        const onVisibility = () => {
-            if (!document.hidden) loadHealth();
-        };
-        document.addEventListener('visibilitychange', onVisibility);
         return () => {
             mounted.current = false;
             clearInterval(interval);
-            document.removeEventListener('visibilitychange', onVisibility);
             publishProcessTelemetry(null);
         };
     }, []);
