@@ -135,8 +135,8 @@
           <div class="telemetry-label">LongMemEval-S retrieval benchmark</div>
         </div>
         <div class="telemetry-cell">
-          <div class="telemetry-val"><strong id="download-count" data-count="32030" data-updated-at="2026-12-31T02:32:10.714Z">32,030</strong> <span class="telemetry-unit">PULLS</span></div>
-          <div class="telemetry-label"><span id="download-status">Last known count &middot; Dec 31, 2026, 02:32 UTC</span></div>
+          <div class="telemetry-val"><strong data-download-mirror>32,030</strong> <span class="telemetry-unit">DOWNLOADS</span></div>
+          <div class="telemetry-label">Package downloads across GitHub releases</div>
         </div>
       </div>
     </div>
@@ -347,6 +347,14 @@
             <a class="btn btn-sm btn-ghost" href="connect.html">MCP paths</a>
           </div>
         </article>
+      </div>
+
+      <div class="download-bar">
+        <div style="display:inline-flex;align-items:center;gap:9px">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          <span><strong id="download-count" data-count="32030" data-updated-at="2026-12-31T02:32:10.714Z">32,030</strong> package downloads across GitHub releases</span>
+        </div>
+        <span id="download-status">Last known count &middot; Dec 31, 2026, 02:32 UTC</span>
       </div>
     </div>
   </section>
@@ -575,6 +583,17 @@ hits = client.recall(query="v12 upgrade handoff", domain="engineering", top_k=5)
 
 <script type="module" src="download-counter.mjs"></script>
 <script>
+// Mirror live #download-count updates into the hero telemetry strip
+const dlCountEl = document.getElementById('download-count');
+const dlMirrors = document.querySelectorAll('[data-download-mirror]');
+if (dlCountEl && dlMirrors.length) {
+  const syncMirrors = () => {
+    for (const el of dlMirrors) el.textContent = dlCountEl.textContent;
+  };
+  syncMirrors();
+  new MutationObserver(syncMirrors).observe(dlCountEl, { childList: true, characterData: true, subtree: true });
+}
+
 // Obsidian-first theme toggle (dark default, light opt-in)
 const themeBtn = document.getElementById('theme-toggle');
 themeBtn?.addEventListener('click', () => {
