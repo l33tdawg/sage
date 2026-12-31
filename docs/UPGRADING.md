@@ -292,7 +292,7 @@ Use this to work out how far your chain has to climb.
 | v11.26.10 | Encrypted GUI startup P0 deadlock fix (guards FTS backfill on vault state, launches background SQLite maintenance after HTTP start) and clean v11 → v12 cross-major macOS update guidance (directs Apple Silicon macOS 26+ users to the signed v12 DMG and keeps Intel/older macOS safely on v11). App-v30 unchanged; no migration. |
 | v12.0.0 | Native macOS app: initial v12 GA release (Tauri 2 shell, 3D Brain, in-place app-v30 upgrade, MCP path self-healing). |
 | v12.0.1 | Native macOS app: live titlebar CPU/RAM telemetry fix (1-second sliding-window sampler, `Cache-Control: no-store`, 5-second visibility-aware polling) and dependency updates (`go-libp2p` 0.55.0, `pgx` 5.14.1). |
-| v12.0.2 | Native macOS app: fixes a 3-way `sync.RWMutex` deadlock during coordinated in-app update restarts, collapses Settings' double sidebar into a horizontal top tab bar, and matches the native shell recovery screen to CEREBRUM's Obsidian Sequoia theme. Use the [signed DMG for the first v11 → v12 upgrade](#moving-from-v11-to-v12-on-mac). App-v30 remains the automatic ceiling. No chain reset. |
+| v12.0.2 | Native macOS app: fixes a 3-way `sync.RWMutex` deadlock during coordinated in-app update restarts, prevents the `app-v25` domain-continuity worker from looping forever on deterministic Code 72 policy conflicts (`recovered access group is missing`), collapses Settings' double sidebar into a horizontal top tab bar, and matches the native shell recovery screen to CEREBRUM's Obsidian Sequoia theme. Use the [signed DMG for the first v11 → v12 upgrade](#moving-from-v11-to-v12-on-mac). App-v30 remains the automatic ceiling. No chain reset. |
 
 ### v11.18.3 — the signer fence, and what it does *not* cover
 

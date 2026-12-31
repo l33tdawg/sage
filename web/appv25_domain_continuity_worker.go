@@ -416,6 +416,34 @@ func (h *DashboardHandler) runAppV25DomainContinuityPassWithRun(
 				Msg("app-v25 domain-continuity evidence skipped because current policy has an unrelated owner")
 			continue
 		}
+		// Run the same read-only eligibility validator that FinalizeBlock runs
+		// before proposing a batch. Without this preflight check, a single
+		// domain with a deterministic policy conflict (such as a deleted
+		// recovered access group) causes Code 72 rejection before a proposal
+		// can ever be created, poisoning all healthy sibling domains in an
+		// endless retry loop.
+		preflightErr := h.BadgerStore.ValidateAppV25DomainContinuityBatch(
+			[]store.AppV25DomainContinuityBatchEntry{{
+				Domain:  entry.Domain,
+				Owner:   entry.Owner,
+				Writers: entry.Writers,
+			}},
+			appV25DomainContinuityPlanDigest([]appV25DomainContinuityEntry{entry}),
+			root.Generation,
+			1,
+		)
+		if preflightErr != nil {
+			if errors.Is(preflightErr, store.ErrAppV25DomainContinuityStateConflict) &&
+				!strings.Contains(preflightErr.Error(), "Root generation changed") {
+				domainDigest := sha256.Sum256([]byte(entry.Domain))
+				logger.Warn().
+					Str("domain_digest", fmt.Sprintf("%x", domainDigest[:8])).
+					Err(preflightErr).
+					Msg("app-v25 domain-continuity evidence skipped due to deterministic policy state conflict")
+				continue
+			}
+			return false, preflightErr
+		}
 		eligible = append(eligible, entry)
 	}
 	run.plan.Entries = eligible

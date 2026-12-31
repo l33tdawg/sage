@@ -57,7 +57,7 @@ and [Security FAQ](SECURITY_FAQ.md).
 ## Quick Start
 
 **v12.0.2 is the current release.**
-v12 wraps the local daemon in a signed, notarized native macOS desktop app (Apple Silicon, macOS 26+) and opens your existing `~/.sage/` home in place on `app-v30` with zero chain reset. v12.0.2 fixes a 3-way `sync.RWMutex` deadlock during coordinated in-app update restarts, collapses Settings' double sidebar into a single top horizontal tab bar, and matches the native shell recovery/restart screen to CEREBRUM's Obsidian Sequoia theme. Back up your stopped node before upgrading. See [docs/UPGRADING.md](docs/UPGRADING.md#moving-from-v11-to-v12-on-mac) and the [connection guide](https://l33tdawg.github.io/sage/connect.html).
+v12 wraps the local daemon in a signed, notarized native macOS desktop app (Apple Silicon, macOS 26+) and opens your existing `~/.sage/` home in place on `app-v30` with zero chain reset. v12.0.2 fixes a 3-way `sync.RWMutex` deadlock during coordinated in-app update restarts, prevents the `app-v25` domain-continuity worker from looping forever on deterministic Code 72 policy conflicts (`recovered access group is missing`), collapses Settings' double sidebar into a single top horizontal tab bar, and matches the native shell recovery/restart screen to CEREBRUM's Obsidian Sequoia theme. Back up your stopped node before upgrading. See [docs/UPGRADING.md](docs/UPGRADING.md#moving-from-v11-to-v12-on-mac) and the [connection guide](https://l33tdawg.github.io/sage/connect.html).
 
 **Desktop:** [Download the latest release](https://github.com/l33tdawg/sage/releases/latest),
 open SAGE and complete setup in CEREBRUM. Choose your memory engine, connect an
@@ -338,6 +338,7 @@ uses re-enrollment; historical memory authorship is preserved.
 ## What's New in v12.0.2
 
 - **Coordinated update restart deadlock fix:** Released the preflight snapshot read fence (`app.runtimeViewMu.RLock`) before draining HTTP listeners and joining background workers (`stopWorkers()`) while keeping the authoritative `final-pre-restart` snapshot after `StopChain()`, eliminating a 3-way `sync.RWMutex` deadlock when CometBFT `Commit()` queued behind the preflight fence while `voter.Run` or `RunCanonicalCleanupWorker` called `RLock()`.
+- **App-v25 domain-continuity preflight conflict filter:** Preflight-validates each candidate continuity entry with `ValidateAppV25DomainContinuityBatch` before broadcasting so a domain with a deterministic policy conflict (such as a deleted recovered access group causing Code 72 rejection) is skipped cleanly instead of poisoning healthy sibling domains in an endless retry loop.
 - **Settings single-sidebar top tab bar:** Collapsed Settings' redundant second vertical sidebar into a clean horizontal top tab bar with `Settings guide` right-aligned so Settings cards use the full width.
 - **Obsidian Sequoia native recovery screen:** Matched the native shell transition/recovery screens (`desktop/sage-shell/ui/`) to CEREBRUM's Obsidian Dark palette (`#161618` / `#1e1e21`) with the authentic inline SVG SAGE constellation emblem and no focus ring on programmatic heading focus.
 
