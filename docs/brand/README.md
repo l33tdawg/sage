@@ -1,10 +1,13 @@
 # SAGE brand covers
 
-Approved SAGE social artwork, created October 3, 2026. The main project README
-uses the X cover as its banner.
+Approved SAGE brand artwork. The main project README uses the v12.0.0 flagship
+obsidian banner (`sage-v12-readme-banner.png`, 1600 × 540), featuring the
+authentic SAGE hexagonal constellation emblem, `SΛGE` wordmark, and live
+`v12.0.0` native macOS 3D Brain window.
 
 | Export | Dimensions | Intended placement |
 | --- | --- | --- |
+| [README v12 banner](sage-v12-readme-banner.png) | 1600 × 540 | GitHub `README.md` header |
 | [Facebook cover](sage-facebook-cover.png) | 851 × 315 | Facebook Page |
 | [LinkedIn cover](sage-linkedin-page-cover.png) | 1512 × 256 | LinkedIn company Page |
 | [X cover](sage-twitter-cover.png) | 1500 × 500 | Twitter/X profile |
