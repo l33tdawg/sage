@@ -56,8 +56,8 @@ and [Security FAQ](SECURITY_FAQ.md).
 
 ## Quick Start
 
-**v12.0.0 is the current release.**
-v12 wraps the local daemon in a signed, notarized native macOS desktop app (Apple Silicon, macOS 26+) and opens your existing `~/.sage/` home in place on `app-v30` with zero chain reset. Back up your stopped node before upgrading. See [docs/UPGRADING.md](docs/UPGRADING.md#moving-from-v11-to-v12-on-mac) and the [connection guide](https://l33tdawg.github.io/sage/connect.html).
+**v12.0.1 is the current release.**
+v12 wraps the local daemon in a signed, notarized native macOS desktop app (Apple Silicon, macOS 26+) and opens your existing `~/.sage/` home in place on `app-v30` with zero chain reset. v12.0.1 fixes stale titlebar CPU/RAM telemetry sampling (adding a 1-second background sliding-window sampler, `Cache-Control: no-store` on `/v1/dashboard/health`, and 5-second visibility-aware polling) and updates Go & Actions dependencies. Back up your stopped node before upgrading. See [docs/UPGRADING.md](docs/UPGRADING.md#moving-from-v11-to-v12-on-mac) and the [connection guide](https://l33tdawg.github.io/sage/connect.html).
 
 **Desktop:** [Download the latest release](https://github.com/l33tdawg/sage/releases/latest),
 open SAGE and complete setup in CEREBRUM. Choose your memory engine, connect an
@@ -103,7 +103,7 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-For reproducible deployments, pin a specific version with `ghcr.io/l33tdawg/sage:12.0.0`.
+For reproducible deployments, pin a specific version with `ghcr.io/l33tdawg/sage:12.0.1`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -335,6 +335,11 @@ uses re-enrollment; historical memory authorship is preserved.
 <details>
 <summary>Release notes and history</summary>
 
+## What's New in v12.0.1
+
+- **Live titlebar CPU/RAM telemetry:** Replaced request-driven CPU sampling with a dedicated 1-second background sliding-window sampler, added `Cache-Control: no-store` on `/v1/dashboard/health` and `{ cache: 'no-store' }` in `fetchHealth()`, and switched `HealthBar` to 5-second visibility-aware polling so cold-boot spikes clear cleanly instead of sticking in WKWebView.
+- **Dependency updates:** Bumped `go-libp2p` to `v0.55.0` (root + `/natter`, `quic-go v0.67.0`), `pgx/v5` to `v5.14.1`, and `Swatinem/rust-cache` across CI/release workflows.
+
 ## What's New in v12.0.0
 
 SAGE v12 brings CEREBRUM into a **signed, notarized native macOS desktop app**
@@ -347,7 +352,7 @@ automatic upgrade ceiling):
 - **In-place v11 → v12 upgrade & MCP self-healing:** First v12 boot automatically rewrites stale v11 `Contents/MacOS/sage-gui` paths across `~/.claude.json`, `~/.codex/config.toml`, `~/.gemini`, `~/.mcp.json`, Claude hooks, Cursor/Windsurf configs, and writable CLI symlinks; `sage-shell` cryptographically verifies replaced bundles and hands off automatically during v12 updates.
 - **Security & reliability hardening:** Untrusted-WebView Tauri boundary with deny-by-default capabilities, private single-instance IPC (dropping `zbus`), hardened `rerankd` sidecar reaping across `syscall.Exec` restarts, and the encrypted-vault FTS5 startup deadlock fix.
 
-Browser CEREBRUM remains available on every platform. Container: `ghcr.io/l33tdawg/sage:12.0.0`. SDK 12.0.0.
+Browser CEREBRUM remains available on every platform. Container: `ghcr.io/l33tdawg/sage:12.0.1`. SDK 12.0.1.
 
 ## What's New in v11.26.8
 

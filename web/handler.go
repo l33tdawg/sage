@@ -5149,6 +5149,7 @@ func (h *DashboardHandler) sageHome() string {
 }
 
 func (h *DashboardHandler) handleHealth(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	health := map[string]any{
 		"sage":         "running",
 		"version":      h.Version,

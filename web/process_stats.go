@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"runtime/metrics"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -16,29 +17,43 @@ type processStats struct {
 	Goroutines  int      `json:"goroutines"`
 }
 
+type cpuSamplePoint struct {
+	wall time.Time
+	cpu  time.Duration
+}
+
 type cpuSampler struct {
 	mu        sync.Mutex
 	hasSample bool
 	lastWall  time.Time
 	lastCPU   time.Duration
 	lastPct   float64
+	// prev keeps the prior 1-second anchor so the background ticker reports a
+	// smooth ~2-second sliding window instead of a noisy sub-second burst.
+	prev      cpuSamplePoint
+	hasPrev   bool
 }
 
-var daemonCPUSampler cpuSampler
+var (
+	daemonCPUSampler     cpuSampler
+	daemonCPUOnce        sync.Once
+	latestBackgroundCPU  atomic.Pointer[float64]
+)
+
+func clampCPUPercent(raw float64) float64 {
+	maxPct := float64(max(runtime.NumCPU(), 1)) * 100.0
+	if math.IsNaN(raw) || math.IsInf(raw, 0) || raw < 0 {
+		return 0
+	}
+	if raw > maxPct {
+		raw = maxPct
+	}
+	return math.Round(raw*10) / 10
+}
 
 func (s *cpuSampler) sample(now time.Time, cpuTime time.Duration, ok bool, bootTime time.Time) *float64 {
 	if !ok || cpuTime < 0 {
 		return nil
-	}
-	maxPct := float64(max(runtime.NumCPU(), 1)) * 100.0
-	clampPct := func(raw float64) float64 {
-		if math.IsNaN(raw) || math.IsInf(raw, 0) || raw < 0 {
-			return 0
-		}
-		if raw > maxPct {
-			raw = maxPct
-		}
-		return math.Round(raw*10) / 10
 	}
 
 	s.mu.Lock()
@@ -49,7 +64,7 @@ func (s *cpuSampler) sample(now time.Time, cpuTime time.Duration, ok bool, bootT
 		s.lastWall = now
 		s.lastCPU = cpuTime
 		if dt := now.Sub(bootTime); dt >= 250*time.Millisecond && cpuTime > 0 {
-			s.lastPct = clampPct((float64(cpuTime) / float64(dt)) * 100.0)
+			s.lastPct = clampCPUPercent((float64(cpuTime) / float64(dt)) * 100.0)
 		} else {
 			s.lastPct = 0
 		}
@@ -63,15 +78,55 @@ func (s *cpuSampler) sample(now time.Time, cpuTime time.Duration, ok bool, bootT
 		return &pct
 	}
 
-	dCPU := cpuTime - s.lastCPU
+	// Compute over a sliding window when a previous anchor exists (up to ~3s),
+	// otherwise use the immediate delta since the last sample.
+	baseWall := s.lastWall
+	baseCPU := s.lastCPU
+	if s.hasPrev && now.Sub(s.prev.wall) <= 3500*time.Millisecond {
+		baseWall = s.prev.wall
+		baseCPU = s.prev.cpu
+	}
+	windowDt := now.Sub(baseWall)
+	dCPU := cpuTime - baseCPU
 	if dCPU < 0 {
 		dCPU = 0
 	}
+	s.prev = cpuSamplePoint{wall: s.lastWall, cpu: s.lastCPU}
+	s.hasPrev = true
 	s.lastWall = now
 	s.lastCPU = cpuTime
-	s.lastPct = clampPct((float64(dCPU) / float64(dt)) * 100.0)
+	s.lastPct = clampCPUPercent((float64(dCPU) / float64(windowDt)) * 100.0)
 	pct := s.lastPct
 	return &pct
+}
+
+// startDaemonCPUSampler starts a single lightweight 1-second background ticker
+// so CPU% stays smoothly updated on a clean sliding window regardless of how
+// many clients poll /v1/dashboard/health (CLI, tray, CEREBRUM, or multi-tab).
+func startDaemonCPUSampler() {
+	daemonCPUOnce.Do(func() {
+		if cpuTime, ok := readProcessCPUTime(); ok {
+			if pct := daemonCPUSampler.sample(time.Now(), cpuTime, true, startTime); pct != nil {
+				v := *pct
+				latestBackgroundCPU.Store(&v)
+			}
+		}
+		go func() {
+			ticker := time.NewTicker(1 * time.Second)
+			defer ticker.Stop()
+			for now := range ticker.C {
+				cpuTime, ok := readProcessCPUTime()
+				if !ok {
+					latestBackgroundCPU.Store(nil)
+					continue
+				}
+				if pct := daemonCPUSampler.sample(now, cpuTime, true, startTime); pct != nil {
+					v := *pct
+					latestBackgroundCPU.Store(&v)
+				}
+			}
+		}()
+	})
 }
 
 // readProcessMemoryBytes returns the live memory footprint of the SAGE Go
@@ -103,9 +158,17 @@ func readProcessMemoryBytes() uint64 {
 }
 
 func sampleProcessStats() processStats {
-	cpuTime, ok := readProcessCPUTime()
+	startDaemonCPUSampler()
+	var cpuPct *float64
+	if p := latestBackgroundCPU.Load(); p != nil {
+		v := *p
+		cpuPct = &v
+	} else {
+		cpuTime, ok := readProcessCPUTime()
+		cpuPct = daemonCPUSampler.sample(time.Now(), cpuTime, ok, startTime)
+	}
 	return processStats{
-		CPUPercent:  daemonCPUSampler.sample(time.Now(), cpuTime, ok, startTime),
+		CPUPercent:  cpuPct,
 		MemoryBytes: readProcessMemoryBytes(),
 		Goroutines:  runtime.NumGoroutine(),
 	}
