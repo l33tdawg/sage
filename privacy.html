@@ -80,7 +80,7 @@
     </ul>
 
     <h2>Desktop shell confinement (v12)</h2>
-    <p>On macOS, the native Tauri 2 desktop app locks WebView navigation to your authenticated loopback daemon origin, runs with deny-by-default capabilities, and blocks remote subresource loads from inside the app UI.</p>
+    <p>On macOS, the native desktop app locks navigation to your authenticated local daemon, runs with deny-by-default permissions, and blocks remote subresource loads from inside the app UI.</p>
 
     <h2>Optional network connections</h2>
     <p>By default, SAGE talks only to <code>127.0.0.1:8080</code>. Enabling federation, synchronization, ChatGPT Work tunnels, or remote embedding providers makes the network requests required for those features. Federation relays carry encrypted payloads but can observe connection metadata. The SAGE project never receives your memory contents simply because you run a node.</p>
