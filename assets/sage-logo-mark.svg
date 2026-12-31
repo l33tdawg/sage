@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="SAGE logo">
+  <defs>
+    <linearGradient id="sageBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e1238"/>
+      <stop offset="100%" stop-color="#0c0717"/>
+    </linearGradient>
+    <radialGradient id="sageCoreGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#c4b5fd" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#a78bfa" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="224" ry="224" fill="url(#sageBg)"/>
+  <rect x="14" y="14" width="996" height="996" rx="210" ry="210" fill="none" stroke="#c4b5fd" stroke-opacity="0.22" stroke-width="18"/>
+  <circle cx="512" cy="512" r="376" fill="none" stroke="#a78bfa" stroke-width="20" opacity="0.62"/>
+  <circle cx="512" cy="512" r="190" fill="url(#sageCoreGlow)"/>
+  <g stroke="#7c5cbf" stroke-width="14" opacity="0.48" stroke-linecap="round">
+    <line x1="348" y1="370" x2="512" y2="230"/>
+    <line x1="676" y1="370" x2="512" y2="230"/>
+    <line x1="302" y1="620" x2="512" y2="764"/>
+    <line x1="722" y1="620" x2="512" y2="764"/>
+    <line x1="348" y1="370" x2="302" y2="620"/>
+    <line x1="676" y1="370" x2="722" y2="620"/>
+  </g>
+  <g stroke="#a78bfa" stroke-width="18" opacity="0.78" stroke-linecap="round">
+    <line x1="512" y1="512" x2="348" y2="370"/>
+    <line x1="512" y1="512" x2="676" y2="370"/>
+    <line x1="512" y1="512" x2="302" y2="620"/>
+    <line x1="512" y1="512" x2="722" y2="620"/>
+    <line x1="512" y1="512" x2="512" y2="230"/>
+    <line x1="512" y1="512" x2="512" y2="764"/>
+  </g>
+  <g fill="#8b6ad6">
+    <circle cx="348" cy="370" r="44"/>
+    <circle cx="676" cy="370" r="44"/>
+    <circle cx="302" cy="620" r="44"/>
+    <circle cx="722" cy="620" r="44"/>
+    <circle cx="512" cy="230" r="44"/>
+    <circle cx="512" cy="764" r="44"/>
+  </g>
+  <circle cx="512" cy="512" r="76" fill="#a78bfa"/>
+  <circle cx="512" cy="512" r="38" fill="#f3edff"/>
+</svg>

@@ -20,7 +20,7 @@
 <meta property="og:url" content="https://l33tdawg.github.io/sage/connect.html">
 <meta property="og:title" content="SAGE | Connect your AI">
 <meta property="og:description" content="Connect Claude Code, Claude Desktop, Codex, ChatGPT, Cursor, Windsurf, or any MCP client to your local SAGE brain.">
-<meta property="og:image" content="https://l33tdawg.github.io/sage/assets/og-sage-connect-20270101.jpg">
+<meta property="og:image" content="https://l33tdawg.github.io/sage/assets/og-sage-connect-v12.jpg">
 <meta property="og:image:type" content="image/jpeg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -28,7 +28,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="SAGE | Connect your AI">
 <meta name="twitter:description" content="Connect Claude Code, Claude Desktop, Codex, ChatGPT, Cursor, Windsurf, or any MCP client to your local SAGE brain.">
-<meta name="twitter:image" content="https://l33tdawg.github.io/sage/assets/og-sage-connect-20270101.jpg">
+<meta name="twitter:image" content="https://l33tdawg.github.io/sage/assets/og-sage-connect-v12.jpg">
 <meta name="twitter:image:alt" content="SAGE connection guide showing Memory Explorer inside the native macOS desktop app">
 <link rel="stylesheet" href="styles.css">
 <script>
@@ -44,8 +44,8 @@
 <header class="site-header">
   <div class="container header-inner">
     <a class="brand-link" href="./" aria-label="SAGE home">
-      <span class="brand-mark" aria-hidden="true">S</span>
-      <span>SAGE</span>
+      <img class="brand-icon" src="assets/sage-logo-mark.svg" width="30" height="30" alt="" aria-hidden="true">
+      <img class="brand-wordmark" src="assets/sage-wordmark.svg" width="76" height="16" alt="SAGE">
     </a>
     <nav class="site-nav" aria-label="Primary">
       <a href="./">Overview</a>
@@ -238,8 +238,7 @@
 <script>
 const themeBtn = document.getElementById('theme-toggle');
 themeBtn?.addEventListener('click', () => {
-  const prefersDark = matchMedia('(prefers-color-scheme: dark)').matches;
-  const current = document.documentElement.dataset.theme || (prefersDark ? 'dark' : 'light');
+  const current = document.documentElement.dataset.theme || 'dark';
   const next = current === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = next;
   try { localStorage.setItem('sage-site-theme', next); } catch {}
