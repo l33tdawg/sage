@@ -2158,8 +2158,9 @@ func (m *Manager) joinBootstrapTLS() (*tls.Config, error) {
 		return nil, err
 	}
 	return &tls.Config{
-		Certificates: []tls.Certificate{cert},
-		MinVersion:   tls.VersionTLS13,
+		Certificates:     []tls.Certificate{cert},
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: federationCurvePreferences(),
 		// lgtm[go/disabled-certificate-check] -- this bootstrap call fetches
 		// only the CA payload; the caller validates that payload against the
 		// scanned SPKI pin before any trusted ceremony call is made.
@@ -2184,6 +2185,7 @@ func (m *Manager) joinClientTLS(hostCAPEM, hostPin []byte) (*tls.Config, error) 
 	return &tls.Config{
 		Certificates:           []tls.Certificate{cert},
 		MinVersion:             tls.VersionTLS13,
+		CurvePreferences:       federationCurvePreferences(),
 		SessionTicketsDisabled: true,
 		InsecureSkipVerify:     true, // #nosec G402 -- verification is the pinned-CA check below
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
