@@ -282,6 +282,7 @@ func (m *Manager) ServerTLSConfig() (*tls.Config, error) {
 	return &tls.Config{
 		Certificates:           []tls.Certificate{cert},
 		MinVersion:             tls.VersionTLS13,
+		CurvePreferences:       federationCurvePreferences(),
 		ClientAuth:             tls.RequireAnyClientCert,
 		SessionTicketsDisabled: true,
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
@@ -377,6 +378,7 @@ func (m *Manager) clientTLSConfig(remoteChainID string, expectedPin []byte) (*tl
 	return &tls.Config{
 		Certificates:           []tls.Certificate{cert},
 		MinVersion:             tls.VersionTLS13,
+		CurvePreferences:       federationCurvePreferences(),
 		SessionTicketsDisabled: true,
 		// lgtm[go/disabled-certificate-check] -- hostname verification is
 		// intentionally replaced by VerifyPeerCertificate against the pinned
